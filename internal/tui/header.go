@@ -94,11 +94,13 @@ func (m Model) statusBlock(compact bool) []string {
 	}
 }
 
-// hintGrid lays the hints out in columns of headerRows rows.
+// hintGrid lays the hints out in columns of three rows, on the same lines
+// as the status (the header's first line stays empty).
 func hintGrid(hints []hint) []string {
+	const per, top = headerRows - 1, 1
 	rows := make([]string, headerRows)
-	for c := 0; c*headerRows < len(hints); c++ {
-		col := hints[c*headerRows : min(len(hints), (c+1)*headerRows)]
+	for c := 0; c*per < len(hints); c++ {
+		col := hints[c*per : min(len(hints), (c+1)*per)]
 		keyW, labW := 0, 0
 		for _, h := range col {
 			keyW = max(keyW, lipgloss.Width(h.key)+2)
@@ -106,8 +108,8 @@ func hintGrid(hints []hint) []string {
 		}
 		for r := 0; r < headerRows; r++ {
 			cell := strings.Repeat(" ", keyW+1+labW)
-			if r < len(col) {
-				h := col[r]
+			if i := r - top; i >= 0 && i < len(col) {
+				h := col[i]
 				k := hintKey.Render("<" + h.key + ">")
 				lab := hintLabel.Render(h.label)
 				if strings.HasPrefix(h.label, "quit (stops") {
