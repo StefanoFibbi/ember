@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -33,26 +34,62 @@ var version = "dev"
 const usage = `ember: see your Claude Code sessions, what they need from you, and keep their caches warm.
 
 Usage:
-  ember                    open the session list (terminal UI; w toggles warming)
-  ember setup              open the setup screen (in ember, press s for settings)
-  ember ls [--json]        print the session list
-  ember warm <id> [--for 2h]  keep a session's prompt cache warm (default: max_warm from config)
-  ember unwarm <id>        stop keeping a session warm
-  ember warmer             run the warmer in this terminal
-  ember service install    run the warmer in the background on macOS (starts at login)
-  ember service uninstall  stop and remove the background warmer
-  ember cost [--json] [--days N]  what keeping caches warm cost and saved (also: ember --cost-report)
-  ember config             show settings and where to change them
-  ember install            add ember's hooks to ~/.claude/settings.json (live status)
-  ember uninstall          remove ember's hooks
-  ember version
+  ember                         open the session list (terminal UI)
+  ember setup                   open the setup screen (in ember, press s)
+  ember ls [--json]             print the session list
+  ember warm <id> [--for 2h]    keep a session's prompt cache warm (default: max_warm)
+  ember unwarm <id>             stop keeping a session warm
+  ember warmer                  run the warmer in this terminal
+  ember service install         run the warmer in the background on macOS (starts at login)
+  ember service uninstall       stop and remove the background warmer
+  ember service status          show whether the background warmer runs
+  ember cost [--json] [--days N]  what keeping caches warm cost and saved (also --cost-report)
+  ember config                  show settings and where to change them
+  ember install | uninstall     add or remove ember's hooks in ~/.claude/settings.json
+  ember -h | --help             this help
+  ember --version
 
 Options for ember and ember ls:
-  --days N            include sessions active in the last N days (default 7)
+  --days N   include sessions active in the last N days (default 7)
+
+Keys in the terminal UI (the bar at the bottom shows the ones that work on each screen):
+  up/down, j/k   move            enter   open a session or sub-agent
+  w              keep warm on/off (left/right picks for how long, enter confirms)
+  s              settings        ?       help: keys, states and columns
+  esc            back            r       refresh
+  q              quit (stops all warming unless keep_warm_after_quit is set)
+
+States:
+  ! needs approval   Claude waits for you to approve a tool call
+  ? question         Claude asked you a question
+  x failed           the last turn ended with an error
+  ✓ completed        Claude finished and you haven't looked yet
+  ● working          Claude is working
+  · idle             nothing to do
+  - ended            the Claude Code session was closed
+
+Columns:
+  TTL          how long the prompt cache lasts after each request (5m or 1h)
+  EXPIRES IN   time until the cache goes cold, counting ember's pings
+  KEPT WARM    whether ember keeps it warm, and until when
+  NEXT PING    time until ember's next keep-warm ping
 `
 
 func main() {
 	args := os.Args[1:]
+	for _, a := range args {
+		switch a {
+		case "-h", "--help", "-help", "help":
+			fmt.Print(usage)
+			return
+		case "--version", "-version", "version":
+			fmt.Println("ember", version)
+			return
+		}
+		if a == "--" || (len(a) > 0 && a[0] != '-' && a != args[0]) {
+			break // only look at ember's own flags, not arguments like ids
+		}
+	}
 	cmd := ""
 	if len(args) > 0 && len(args[0]) > 0 && args[0][0] != '-' {
 		cmd, args = args[0], args[1:]
@@ -95,6 +132,10 @@ func main() {
 		fmt.Fprintf(os.Stderr, "unknown command %q\n\n%s", cmd, usage)
 		os.Exit(2)
 	}
+	if errors.Is(err, flag.ErrHelp) {
+		fmt.Print(usage)
+		return
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "ember:", err)
 		os.Exit(1)
@@ -103,6 +144,7 @@ func main() {
 
 func monitorFlags(name string, args []string) (*monitor.Monitor, *flag.FlagSet, *bool, error) {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.Usage = func() {} // main prints ember's own help
 	days := fs.Int("days", 7, "include sessions active in the last N days")
 	asJSON := fs.Bool("json", false, "print JSON")
 	if err := fs.Parse(args); err != nil {
@@ -290,6 +332,7 @@ func resolveSession(arg string) (*monitor.Session, error) {
 
 func runWarm(args []string) error {
 	fs := flag.NewFlagSet("warm", flag.ContinueOnError)
+	fs.Usage = func() {} // main prints ember's own help
 	dur := fs.Duration("for", 0, "how long to keep it warm (default: max_warm from config)")
 	id := ""
 	if len(args) > 0 && args[0] != "" && args[0][0] != '-' {
@@ -418,6 +461,7 @@ func runConfig() error {
 
 func runCost(args []string) error {
 	fs := flag.NewFlagSet("cost", flag.ContinueOnError)
+	fs.Usage = func() {} // main prints ember's own help
 	asJSON := fs.Bool("json", false, "print JSON")
 	days := fs.Int("days", 0, "only pings from the last N days (default: all)")
 	if err := fs.Parse(args); err != nil {

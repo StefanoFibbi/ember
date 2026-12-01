@@ -456,13 +456,10 @@ func (m Model) listView() string {
 	if w <= 0 {
 		w = 100
 	}
-	titleW := max(16, w-96)
-	header := fmt.Sprintf("  %-16s %-*s %-12s %6s  %-4s %-11s %-13s %-10s %s", "STATE", titleW, "SESSION", "PROJECT", "ACTIVE", "TTL", "EXPIRES IN", "KEPT WARM", "NEXT PING", "AGENTS")
-	b.WriteString(dim.Render(header) + "\n")
-
-	// Lines that aren't session rows: what's above, plus the current
-	// session's detail, the message line, the picker, the key bar and a gap.
-	fixed := strings.Count(b.String(), "\n") + 1 + 3 + 2 + 2
+	// Lines that aren't session rows: what's above, the header, the
+	// current session's detail, the message line, the picker, the key bar
+	// and a gap.
+	fixed := strings.Count(b.String(), "\n") + 1 + 1 + 3 + 2 + 2
 	if m.picking != "" {
 		fixed++
 	}
@@ -471,9 +468,11 @@ func (m Model) listView() string {
 	if m.cursor >= rows {
 		start = m.cursor - rows + 1
 	}
-	for i := start; i < len(m.sessions) && i < start+rows; i++ {
+	end := min(len(m.sessions), start+rows)
+
+	cells := make([][]string, 0, end-start)
+	for i := start; i < end; i++ {
 		s := m.sessions[i]
-		state := stateIcon(s.State) + " " + s.State.String()
 		agents := ""
 		if n := len(s.Subagents); n > 0 {
 			running := 0
@@ -489,9 +488,14 @@ func (m Model) listView() string {
 		}
 		ttl, expires := m.cacheCols(s, now)
 		kept, next := m.warmCols(s, now)
-		line := fmt.Sprintf("%-16s %-*s %-12s %6s  %-4s %-11s %-13s %-10s %s",
-			state, titleW, clip(s.Title, titleW), clip(projectName(s.Project), 12),
-			monitor.Ago(now, s.LastActive()), ttl, expires, kept, next, agents)
+		cells = append(cells, []string{stateIcon(s.State) + " " + s.State.String(), s.Title, projectName(s.Project),
+			monitor.Ago(now, s.LastActive()), ttl, expires, kept, next, agents})
+	}
+	lay := layoutColumns(sessionColumns, cells, w-2)
+	b.WriteString(dim.Render("  "+lay.header()) + "\n")
+	for i := start; i < end; i++ {
+		s := m.sessions[i]
+		line := lay.row(cells[i-start])
 		if i == m.cursor {
 			b.WriteString(selected.Render("> " + line))
 		} else {
