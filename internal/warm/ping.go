@@ -40,7 +40,7 @@ func (r PingResult) ReadShare() float64 {
 }
 
 // Pinger sends one ping for a session. Tests replace it.
-type Pinger func(ctx context.Context, claude, cwd, sessionID string) (PingResult, error)
+type Pinger func(ctx context.Context, claude, cwd, sessionID, ttl string) (PingResult, error)
 
 type claudeJSON struct {
 	SessionID string  `json:"session_id"`
@@ -60,8 +60,10 @@ type claudeJSON struct {
 
 // ClaudePing resumes a forked copy of the session with Claude Code, sends a
 // one-word turn, and reports the cache usage. The original conversation is
-// never written to. The caller deletes the fork's transcript.
-func ClaudePing(ctx context.Context, claude, cwd, sessionID string) (PingResult, error) {
+// never written to. The caller deletes the fork's transcript. ttl ("5m" or
+// "1h") is the session's cache TTL; the fork requests the same one, so it
+// sends the same request the session would.
+func ClaudePing(ctx context.Context, claude, cwd, sessionID, ttl string) (PingResult, error) {
 	res := PingResult{At: time.Now().UTC(), SessionID: sessionID}
 	if claude == "" {
 		claude = "claude"
@@ -75,6 +77,9 @@ func ClaudePing(ctx context.Context, claude, cwd, sessionID string) (PingResult,
 	}
 	// Mark the process so ember's hooks ignore it.
 	cmd.Env = append(os.Environ(), events.SkipEnv+"=1")
+	if ttl == "5m" || ttl == "1h" {
+		cmd.Env = append(cmd.Env, "CLAUDE_CODE_PROMPT_CACHE_TTL="+ttl)
+	}
 	out, err := cmd.Output()
 	var cj claudeJSON
 	if jerr := json.Unmarshal(lastJSONLine(out), &cj); jerr != nil {

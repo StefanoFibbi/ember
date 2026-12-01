@@ -155,12 +155,10 @@ func expiry(c *transcript.Conversation, e Entry) (time.Time, string) {
 		ttl = "5m"
 	}
 	if !e.LastPing.IsZero() {
-		pttl := e.LastPingTTL
-		if pttl == "" {
-			pttl = ttl
-		}
-		if pe := e.LastPing.Add(transcript.TTLDuration(pttl)); pe.After(exp) && !exp.IsZero() {
-			exp, ttl = pe, pttl
+		// A ping's read refreshes the session's cache entries with their
+		// own TTL, so the session's TTL applies, whatever the fork wrote.
+		if pe := e.LastPing.Add(transcript.TTLDuration(ttl)); pe.After(exp) && !exp.IsZero() {
+			exp = pe
 		}
 	}
 	return exp, ttl
@@ -232,7 +230,8 @@ func (w *Warmer) Tick(ctx context.Context) (next time.Time) {
 func (w *Warmer) ping(ctx context.Context, cfg Config, id string, s *monitor.Session, maxFail int) {
 	start := w.now()
 	pctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
-	res, err := w.Ping(pctx, cfg.Claude, s.Project, id)
+	ttl := s.Conv.CacheTTL
+	res, err := w.Ping(pctx, cfg.Claude, s.Project, id, ttl)
 	cancel()
 	if res.ForkID != "" {
 		if rerr := RemoveFork(s.Conv.Path, id, res.ForkID); rerr != nil {
@@ -259,7 +258,7 @@ func (w *Warmer) ping(ctx context.Context, cfg Config, id string, s *monitor.Ses
 		e.CostUSD += res.CostUSD
 		if share >= cfg.MinReadShare {
 			e.LastPing = start
-			e.LastPingTTL = res.TTL
+			e.LastPingTTL = ttl
 		} else {
 			e.Stopped = w.now()
 			e.StopReason = fmt.Sprintf("ping missed the cache (read %.0f%%), stopped to avoid paying for rebuilds", share*100)

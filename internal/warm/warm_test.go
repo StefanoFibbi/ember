@@ -49,6 +49,16 @@ func TestDecide(t *testing.T) {
 		}
 	}
 
+	// A ping on a 5m session counts for 5 minutes even if the fork wrote 1h.
+	pinged := Entry{Since: entry.Since, Until: entry.Until, LastPing: now.Add(-6 * time.Minute), LastPingTTL: "1h"}
+	if got := Decide(cfg, pinged, session(monitor.Idle, now.Add(-7*time.Minute), "5m"), now); got.Action != "stop" {
+		t.Errorf("5m session pinged 6m ago: got %s, want stop (expired)", got.Action)
+	}
+	pinged.LastPing = now.Add(-4*time.Minute - 55*time.Second)
+	if got := Decide(cfg, pinged, session(monitor.Idle, now.Add(-7*time.Minute), "5m"), now); got.Action != "ping" || !got.ExpiresAt.Equal(pinged.LastPing.Add(5*time.Minute)) {
+		t.Errorf("5m session pinged 4m55s ago: got %+v", got)
+	}
+
 	// A cleared conversation stops even with StopOnExit off.
 	s := session(monitor.Ended, now.Add(-10*time.Minute), "1h")
 	s.Event = &events.Event{HookEventName: "SessionEnd", Reason: "clear", At: now.Add(-time.Minute)}
@@ -95,7 +105,7 @@ func TestTickPingsAndRecords(t *testing.T) {
 	w := &Warmer{
 		Store:   store,
 		Monitor: monitor.New(monitor.Options{ProjectsDir: projects}),
-		Ping: func(ctx context.Context, claude, cwd, id string) (PingResult, error) {
+		Ping: func(ctx context.Context, claude, cwd, id, ttl string) (PingResult, error) {
 			calls++
 			return PingResult{SessionID: id, ForkID: "fork-0001", CacheRead: 70500, CacheWrite: 300, Uncached: 2, CostUSD: 0.015, TTL: "1h"}, nil
 		},
@@ -132,7 +142,7 @@ func TestTickStopsOnMiss(t *testing.T) {
 	store := &Store{}
 	store.Enable("sess-0002", time.Hour)
 	w := &Warmer{Store: store, Monitor: monitor.New(monitor.Options{ProjectsDir: projects}),
-		Ping: func(ctx context.Context, claude, cwd, id string) (PingResult, error) {
+		Ping: func(ctx context.Context, claude, cwd, id, ttl string) (PingResult, error) {
 			return PingResult{ForkID: "fork-0002", CacheRead: 11000, CacheWrite: 60000}, nil
 		}}
 	w.Tick(context.Background())
@@ -149,7 +159,7 @@ func TestTickStopsAfterRepeatedFailures(t *testing.T) {
 	store := &Store{}
 	store.Enable("sess-0003", time.Hour)
 	w := &Warmer{Store: store, Monitor: monitor.New(monitor.Options{ProjectsDir: projects}), MaxFailures: 2,
-		Ping: func(ctx context.Context, claude, cwd, id string) (PingResult, error) {
+		Ping: func(ctx context.Context, claude, cwd, id, ttl string) (PingResult, error) {
 			return PingResult{}, errors.New("network down")
 		}}
 	w.Tick(context.Background())

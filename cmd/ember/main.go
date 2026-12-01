@@ -296,8 +296,8 @@ func runWarmer() error {
 	w := &warm.Warmer{
 		Store:   &warm.Store{},
 		Monitor: monitor.New(monitor.Options{}),
-		Ping: func(ctx context.Context, _, cwd, id string) (warm.PingResult, error) {
-			return warm.ClaudePing(ctx, claude, cwd, id)
+		Ping: func(ctx context.Context, _, cwd, id, ttl string) (warm.PingResult, error) {
+			return warm.ClaudePing(ctx, claude, cwd, id, ttl)
 		},
 		Log: logger,
 	}
