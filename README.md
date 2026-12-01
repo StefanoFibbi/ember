@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/demo.gif" alt="ember: the session list, a session's details, and turning on warming for 4 hours" width="900">
+  <img src="docs/demo.gif" alt="ember: the session list, a session's details, and turning on warming for 8 hours" width="900">
 </p>
 
 <p align="center">
@@ -51,7 +51,10 @@ ember works in any modern terminal. It looks best in one with true colour, such 
 
 > This repository is private, so Git needs to be signed in to GitHub. The easiest way is the GitHub CLI: `gh auth login`, then `gh auth setup-git`. SSH keys work too: clone with `git@github.com:StefanoFibbi/ember.git` instead.
 
-### macOS
+Pick your platform:
+
+<details open>
+<summary><b>macOS</b></summary>
 
 **1. Install Go and Git.** With [Homebrew](https://brew.sh):
 
@@ -86,7 +89,10 @@ ember
 
 The first run opens the [setup screen](#first-run). Turn on **Background warmer** there and macOS starts the warmer at login as a launchd agent (`dev.ember.warmer`). It logs to `~/.ember/warmer.log`.
 
-### Linux
+</details>
+
+<details>
+<summary><b>Linux</b></summary>
 
 **1. Install Go and Git.** Distribution packages are often older than Go 1.24.7, so the official build is the safest choice:
 
@@ -144,7 +150,10 @@ systemctl --user enable --now ember-warmer
 
 ember shows the warmer as running as soon as it starts. Its log is in `journalctl --user -u ember-warmer`.
 
-### Windows
+</details>
+
+<details>
+<summary><b>Windows</b></summary>
 
 **1. Install Go and Git.** In PowerShell or Windows Terminal:
 
@@ -177,6 +186,8 @@ Good to know on Windows:
 
 - `~/.claude` and `~/.ember` in this README mean `%USERPROFILE%\.claude` and `%USERPROFILE%\.ember`.
 - ember's hooks run `ember.exe` directly, with no shell in between, so they work whether Claude Code uses Git Bash or PowerShell.
+
+</details>
 
 ### Installing with `go install` only
 
