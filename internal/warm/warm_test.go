@@ -216,3 +216,36 @@ func TestPlan(t *testing.T) {
 		t.Errorf("5m plan = %+v", p)
 	}
 }
+
+// Turning warming off and on again keeps ember's last ping, so a cache that
+// only ember kept warm is not mistaken for an expired one.
+func TestReEnableKeepsLastPing(t *testing.T) {
+	t.Setenv("EMBER_HOME", t.TempDir())
+	store := &Store{}
+	if err := store.Enable("s1", time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	ping := time.Now().Add(-2 * time.Minute).Truncate(time.Second)
+	store.Update(func(m map[string]Entry) {
+		e := m["s1"]
+		e.LastPing, e.LastPingTTL, e.Pings = ping, "5m", 3
+		m["s1"] = e
+	})
+	if err := store.Disable("s1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Enable("s1", 2*time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	m, _ := store.Load()
+	e := m["s1"]
+	if !e.Active() || e.StopReason != "" || !e.LastPing.Equal(ping) {
+		t.Fatalf("re-enabled entry = %+v", e)
+	}
+	// The transcript's last request is 20 minutes old (cold on its own), but
+	// ember pinged 2 minutes ago, so the warmer waits instead of stopping.
+	now := time.Now()
+	if got := Decide(DefaultConfig(), e, session(monitor.Idle, now.Add(-20*time.Minute), "5m"), now); got.Action != "wait" {
+		t.Errorf("after re-enable: got %s (%s), want wait", got.Action, got.Reason)
+	}
+}

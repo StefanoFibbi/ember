@@ -146,7 +146,10 @@ func (s *Store) Enable(id string, d time.Duration) error {
 		e := m[id]
 		e.SessionID = id
 		if !e.Active() || e.Since.IsZero() {
-			e = Entry{SessionID: id, Since: now}
+			// Start a new run, but remember ember's last ping: if it is
+			// what kept the cache warm, the cache is still warm now, and
+			// forgetting it would make the warmer stop straight away.
+			e = Entry{SessionID: id, Since: now, LastPing: e.LastPing, LastPingTTL: e.LastPingTTL}
 		}
 		e.Until = now.Add(d)
 		m[id] = e

@@ -58,7 +58,7 @@ claude -p --resume <session> --fork-session --max-turns 1 "Reply with only the w
 
 on a throwaway copy of the session. That request reads the whole cached conversation, which restarts the cache timer, and costs a cache read plus a few output tokens: about $0.015 for a 75k-token session on Opus 5.5, against about $0.60 to rebuild it. Your conversation itself is never written to, and ember deletes the copy right after.
 
-Pressing `w` asks how long to keep the session warm: 1h, 2h, 4h, 8h or 24h (Enter picks `max_warm`, default 4h).
+Pressing `w` asks how long to keep the session warm: 1h, 2h, 4h, 8h or 24h. Move with ←/→ (it starts on `max_warm`, default 4h) and press Enter; Esc cancels. Pressing `w` again turns warming off, and you can turn it back on later while the cache is still warm. A session whose cache has already expired can't be warmed: send it a message first.
 
 The list shows, for every session:
 

@@ -37,6 +37,7 @@ type Model struct {
 	warmer   bool // background warmer is running
 	flash    string
 	picking  string // session id while choosing how long to keep it warm
+	pickIdx  int    // highlighted option in warm.Durations
 	cfg      warm.Config
 	sessions []*monitor.Session
 	err      error
@@ -129,7 +130,11 @@ func (m Model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.flash = "Stopped warming " + clip(s.Title, 40)
 				return m, m.scan()
 			}
-			m.picking, m.flash = s.ID, ""
+			if msg := coldReason(m, s, time.Now()); msg != "" {
+				m.flash = msg
+				return m, nil
+			}
+			m.picking, m.flash, m.pickIdx = s.ID, "", defaultPick(time.Duration(m.cfg.MaxWarm))
 			m.refreshDetail(false)
 		}
 	}
@@ -203,8 +208,18 @@ func (m Model) pickKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.picking = ""
 		m.refreshDetail(false)
 		return m, nil
-	case "enter":
-		d = time.Duration(m.cfg.MaxWarm)
+	case "left", "h", "up", "k", "shift+tab":
+		if m.pickIdx > 0 {
+			m.pickIdx--
+		}
+		return m, nil
+	case "right", "l", "down", "j", "tab":
+		if m.pickIdx < len(warm.Durations)-1 {
+			m.pickIdx++
+		}
+		return m, nil
+	case "enter", " ":
+		d = warm.Durations[m.pickIdx]
 	default:
 		if len(key) == 1 && key[0] >= '1' && int(key[0]-'1') < len(warm.Durations) {
 			d = warm.Durations[key[0]-'1']
@@ -229,15 +244,42 @@ func (m Model) pickKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 func (m Model) pickerLine() string {
 	var opts []string
-	def := time.Duration(m.cfg.MaxWarm)
 	for i, d := range warm.Durations {
-		o := fmt.Sprintf("%d %s", i+1, shortDur(d))
-		if d == def {
-			o += " (enter)"
+		o := " " + shortDur(d) + " "
+		if i == m.pickIdx {
+			o = selected.Render(o)
 		}
 		opts = append(opts, o)
 	}
-	return heading.Render("Keep warm for how long? ") + strings.Join(opts, " · ") + dim.Render(" · esc cancel")
+	until := time.Now().Add(warm.Durations[m.pickIdx]).Format("15:04")
+	return heading.Render("Keep warm for: ") + strings.Join(opts, " ") +
+		"  until " + until + dim.Render("  ←/→ choose · enter confirm · esc cancel")
+}
+
+// defaultPick is the picker option that starts highlighted: the configured
+// max warm time, or the longest option that does not exceed it.
+func defaultPick(max time.Duration) int {
+	idx := 0
+	for i, d := range warm.Durations {
+		if d <= max {
+			idx = i
+		}
+	}
+	return idx
+}
+
+// coldReason explains why a session can't be kept warm right now, or
+// returns "" when it can.
+func coldReason(m Model, s *monitor.Session, now time.Time) string {
+	exp, _ := m.expiry(s)
+	if exp.IsZero() {
+		return clip(s.Title, 40) + " has no prompt cache yet. Send it a message first."
+	}
+	if !now.Before(exp) {
+		return fmt.Sprintf("The cache of %s already expired at %s. Warming it now would pay for a full rebuild, so send it a message first, then press w.",
+			clip(s.Title, 40), exp.Format("15:04"))
+	}
+	return ""
 }
 
 func (m *Model) current() *monitor.Session {
