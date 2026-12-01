@@ -6,6 +6,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 
 	"github.com/StefanoFibbi/ember/internal/monitor"
 	"github.com/StefanoFibbi/ember/internal/transcript"
@@ -154,16 +155,28 @@ func TestSettingsFromList(t *testing.T) {
 	}
 }
 
-func TestKeyBarKeepsHelpAndQuit(t *testing.T) {
+func TestHeaderKeepsHelpAndQuit(t *testing.T) {
 	t.Setenv("EMBER_HOME", t.TempDir())
 	m := New(nil, Actions{})
-	m.width, m.height = 50, 20
-	bar := m.keyBar(m.hints())
-	if !strings.Contains(bar, "help") || !strings.Contains(bar, "quit") || strings.Contains(bar, "refresh") {
-		t.Errorf("narrow bar = %q", bar)
+	m.width, m.height = 200, 20
+	wide := m.header()
+	for _, want := range []string{"█▀▀▀", "Sessions", "Warmer", "<w>", "refresh", "<?>", "quit"} {
+		if !strings.Contains(wide, want) {
+			t.Errorf("wide header lacks %q", want)
+		}
+	}
+	m.width = 60
+	narrow := m.header()
+	if !strings.Contains(narrow, "help") || !strings.Contains(narrow, "quit") || !strings.Contains(narrow, "need you") {
+		t.Errorf("narrow header = %q", narrow)
+	}
+	for _, l := range strings.Split(narrow, "\n") {
+		if w := lipgloss.Width(l); w > 60 {
+			t.Errorf("header line is %d wide", w)
+		}
 	}
 	if lines := strings.Count(m.View(), "\n") + 1; lines != 20 {
-		t.Errorf("view is %d lines, want the bar pinned on line 20", lines)
+		t.Errorf("view is %d lines, want 20", lines)
 	}
 	m = press(m, "?")
 	if m.view != helpView || !strings.Contains(m.helpText(), "EXPIRES IN") {

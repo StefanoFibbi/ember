@@ -9,73 +9,35 @@ import (
 	"github.com/StefanoFibbi/ember/internal/monitor"
 )
 
-// The key bar is pinned to the bottom row of every screen: keys are drawn
-// as bright badges on a bar that stands out from the content.
-
+// hint is one key shown in the header.
 type hint struct{ key, label string }
 
-var (
-	barBg    = lipgloss.AdaptiveColor{Light: "254", Dark: "236"}
-	barStyle = lipgloss.NewStyle().Background(barBg).Foreground(lipgloss.AdaptiveColor{Light: "235", Dark: "252"})
-	keyStyle = lipgloss.NewStyle().Bold(true).Background(lipgloss.AdaptiveColor{Light: "130", Dark: "214"}).
-			Foreground(lipgloss.AdaptiveColor{Light: "231", Dark: "16"})
-	warnKey = lipgloss.NewStyle().Bold(true).Background(lipgloss.AdaptiveColor{Light: "160", Dark: "203"}).
-		Foreground(lipgloss.AdaptiveColor{Light: "231", Dark: "16"})
-)
+// keyStyle draws a key as a badge, in the help screen.
+var keyStyle = lipgloss.NewStyle().Bold(true).Background(lipgloss.AdaptiveColor{Light: "130", Dark: "214"}).
+	Foreground(lipgloss.AdaptiveColor{Light: "231", Dark: "16"})
 
-// keyBar renders hints across the full width. Hints that don't fit are
-// dropped from the end, but the last one (usually quit) always stays.
-func (m Model) keyBar(hints []hint) string {
-	w := m.width
-	if w <= 0 {
-		w = 100
+// fit fills the space under the header: body at the top, footer (if any)
+// on the last line, cut to fit.
+func (m Model) fit(body, footer string) string {
+	h := m.height - headerHeight
+	if m.height <= 0 {
+		h = 40
 	}
-	render := func(h hint) string {
-		ks := keyStyle
-		if strings.HasPrefix(h.label, "quit (stops") {
-			ks = warnKey
-		}
-		return ks.Render(" "+h.key+" ") + barStyle.Render(" "+h.label+"  ")
+	lines := strings.Split(strings.TrimRight(body, "\n"), "\n")
+	room := h
+	if footer != "" {
+		room--
 	}
-	keep := func(h hint) bool { return h.key == "?" || h.key == "q" || h.key == "esc" }
-	join := func(hs []hint) string {
-		var b strings.Builder
-		b.WriteString(barStyle.Render(" "))
-		for _, h := range hs {
-			b.WriteString(render(h))
-		}
-		return b.String()
+	if len(lines) > room {
+		lines = lines[:max(0, room)]
 	}
-	// Drop the last droppable hint until the bar fits; help, back and
-	// quit always stay.
-	hs := append([]hint(nil), hints...)
-	for lipgloss.Width(join(hs)) > w {
-		i := len(hs) - 1
-		for i >= 0 && keep(hs[i]) {
-			i--
-		}
-		if i < 0 {
-			break
-		}
-		hs = append(hs[:i], hs[i+1:]...)
+	for len(lines) < room {
+		lines = append(lines, "")
 	}
-	line := join(hs)
-	if pad := w - lipgloss.Width(line); pad > 0 {
-		line += barStyle.Render(strings.Repeat(" ", pad))
+	if footer != "" {
+		lines = append(lines, footer)
 	}
-	return line
-}
-
-// pinBottom puts footer on the last row of the screen, below body.
-func (m Model) pinBottom(body, footer string) string {
-	body = strings.TrimRight(body, "\n")
-	lines := strings.Count(body, "\n") + 1
-	footLines := strings.Count(footer, "\n") + 1
-	gap := m.height - lines - footLines + 1
-	if m.height <= 0 || gap < 1 {
-		gap = 1
-	}
-	return body + strings.Repeat("\n", gap) + footer
+	return strings.Join(lines, "\n")
 }
 
 func (m Model) quitHint() hint {

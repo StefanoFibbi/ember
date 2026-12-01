@@ -100,7 +100,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
-		m.vp.Width, m.vp.Height = msg.Width, max(3, msg.Height-3)
+		m.vp.Width, m.vp.Height = msg.Width, max(3, msg.Height-headerHeight-1)
 		m.refreshDetail(false)
 	case tickMsg:
 		return m, tea.Batch(m.scan(), tick())
@@ -402,53 +402,35 @@ func stateIcon(s monitor.State) string {
 
 // View renders the current screen.
 func (m Model) View() string {
-	bar := m.keyBar(m.hints())
+	head := m.header() + "\n"
 	switch m.view {
 	case settingsView:
-		return m.pinBottom(m.settingsView(), bar)
+		return head + m.fit(m.settingsView(), "")
 	case helpView:
-		return m.pinBottom(m.vp.View(), bar)
+		return head + m.fit(m.vp.View(), "")
 	case sessionView, agentView:
-		above := ""
+		foot := ""
 		if m.picking != "" {
-			above = m.pickerLine()
+			foot = m.pickerLine()
 		} else if m.flash != "" {
-			above = heading.Render(clip(m.flash, max(10, m.width-2)))
+			foot = heading.Render(clip(m.flash, max(10, m.width-2)))
 		}
-		return m.pinBottom(m.vp.View()+"\n"+above, bar)
+		return head + m.fit(m.vp.View(), foot)
 	}
-	foot := bar
-	if m.picking != "" {
-		foot = m.pickerLine() + "\n" + bar
-	}
-	return m.pinBottom(m.listView(), foot)
+	return head + m.fit(m.listView(), "")
 }
 
 func (m Model) listView() string {
 	var b strings.Builder
 	now := time.Now()
-	counts := map[string]int{}
-	for _, s := range m.sessions {
-		switch {
-		case s.State.NeedsYou():
-			counts["need you"]++
-		case s.State == monitor.Working:
-			counts["working"]++
-		default:
-			counts["idle"]++
-		}
-	}
-	b.WriteString(heading.Render("ember") + "  " +
-		bold.Render(fmt.Sprintf("%d need you", counts["need you"])) +
-		dim.Render(fmt.Sprintf(" · %d working · %d idle", counts["working"], counts["idle"])) + "\n")
 	if !m.hooksOK {
-		b.WriteString(warnSt.Render("Live status is off: press s and turn it on, so approvals and finished turns show up right away.") + "\n")
+		b.WriteString(warnSt.Render(clip("Live status is off: press s and turn it on, so approvals and finished turns show up right away.", max(20, m.width-1))) + "\n")
 	}
 	if !m.warmer && m.activeWarm() > 0 {
-		b.WriteString(warnSt.Render("The warmer isn't running, so nothing is being kept warm: press s and turn on the background warmer, or run `ember warmer` in another terminal.") + "\n")
+		b.WriteString(warnSt.Render(clip("The warmer isn't running, so nothing is being kept warm: press s and turn on the background warmer, or run `ember warmer` in another terminal.", max(20, m.width-1))) + "\n")
 	}
 	if m.err != nil {
-		b.WriteString(warnSt.Render("Error: "+m.err.Error()) + "\n")
+		b.WriteString(warnSt.Render(clip("Error: "+m.err.Error(), max(20, m.width-1))) + "\n")
 	}
 	b.WriteString("\n")
 
@@ -457,13 +439,13 @@ func (m Model) listView() string {
 		w = 100
 	}
 	// Lines that aren't session rows: what's above, the header, the
-	// current session's detail, the message line, the picker, the key bar
+	// current session's detail, the message line, the picker
 	// and a gap.
-	fixed := strings.Count(b.String(), "\n") + 1 + 1 + 3 + 2 + 2
+	fixed := strings.Count(b.String(), "\n") + 1 + 3 + 2
 	if m.picking != "" {
 		fixed++
 	}
-	rows := max(1, m.height-fixed)
+	rows := max(1, m.height-headerHeight-fixed)
 	start := 0
 	if m.cursor >= rows {
 		start = m.cursor - rows + 1
@@ -508,6 +490,9 @@ func (m Model) listView() string {
 	}
 	if s := m.current(); s != nil && s.Detail != "" {
 		b.WriteString("\n" + stateStyle(s.State).Render(clip(s.Detail, w-2)) + "\n")
+	}
+	if m.picking != "" {
+		b.WriteString("\n" + m.pickerLine() + "\n")
 	}
 	if m.flash != "" {
 		b.WriteString("\n" + heading.Render(m.flash))

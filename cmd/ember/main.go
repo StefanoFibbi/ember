@@ -52,7 +52,7 @@ Usage:
 Options for ember and ember ls:
   --days N   include sessions active in the last N days (default 7)
 
-Keys in the terminal UI (the bar at the bottom shows the ones that work on each screen):
+Keys in the terminal UI (the header shows the ones that work on each screen):
   up/down, j/k   move            enter   open a session or sub-agent
   w              keep warm on/off (left/right picks for how long, enter confirms)
   s              settings        ?       help: keys, states and columns
