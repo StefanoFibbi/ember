@@ -35,6 +35,20 @@ func TestTTLFromCacheWrites(t *testing.T) {
 	}
 }
 
+func TestSavedCost(t *testing.T) {
+	body := `{"type":"cost-state","sessionId":"s","totalCostUSD":0.8891294}
+{"type":"user","uuid":"u","timestamp":"2026-12-01T09:59:00Z","message":{"role":"user","content":"hi"}}
+{"type":"cost-state","sessionId":"s","totalCostUSD":0.9874022}
+`
+	conv, err := Parse(strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if conv.SavedCostUSD != 0.9874022 {
+		t.Errorf("saved cost = %v, want the latest, 0.9874022", conv.SavedCostUSD)
+	}
+}
+
 func itoa(n int) string {
 	if n == 0 {
 		return "0"

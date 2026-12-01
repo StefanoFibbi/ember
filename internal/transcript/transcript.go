@@ -82,6 +82,10 @@ type Conversation struct {
 	RequestedTTL string
 	Requests     int
 	TotalUsage   Usage
+
+	// SavedCostUSD is the session cost Claude Code last saved when it exited.
+	// Resuming the session, forked or not, starts its cost counter from here.
+	SavedCostUSD float64
 }
 
 // CacheExpiresAt estimates when the cached prefix of the last request
@@ -117,6 +121,7 @@ type record struct {
 	CustomTitle string          `json:"customTitle"`
 	Summary     string          `json:"summary"`
 	PromptCache string          `json:"promptCacheRequested"`
+	TotalCost   float64         `json:"totalCostUSD"`
 	Message     json.RawMessage `json:"message"`
 }
 
@@ -194,6 +199,9 @@ func Parse(r io.Reader) (*Conversation, error) {
 			if rec.Summary != "" && c.Title == "" {
 				c.Title = rec.Summary
 			}
+			continue
+		case "cost-state":
+			c.SavedCostUSD = rec.TotalCost
 			continue
 		case "user", "assistant":
 		default:

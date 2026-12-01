@@ -123,6 +123,15 @@ func lastJSONLine(out []byte) []byte {
 	return out
 }
 
+// pingCost is what a ping itself cost. Claude Code restores the resumed
+// session's saved cost, so the total it reports for the fork includes it.
+func pingCost(total, saved float64) float64 {
+	if total < saved {
+		return total // the saved cost was not restored
+	}
+	return total - saved
+}
+
 var idPattern = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z_-]{7,}$`)
 
 // RemoveFork deletes the forked copy's transcript (and its sub-folder, if

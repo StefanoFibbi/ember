@@ -239,6 +239,7 @@ func (w *Warmer) ping(ctx context.Context, cfg Config, id string, s *monitor.Ses
 		}
 	}
 	res.At = start.UTC()
+	res.CostUSD = pingCost(res.CostUSD, s.Conv.SavedCostUSD)
 	appendPingLog(res)
 	if err != nil {
 		w.failures[id]++

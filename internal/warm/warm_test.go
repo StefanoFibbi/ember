@@ -135,6 +135,39 @@ func TestTickPingsAndRecords(t *testing.T) {
 	}
 }
 
+// Claude Code's reported total includes the resumed session's saved cost.
+func TestPingCostExcludesSavedCost(t *testing.T) {
+	t.Setenv("EMBER_HOME", t.TempDir())
+	projects := t.TempDir()
+	path := writeSession(t, projects, "sess-cost", time.Now().Add(-time.Hour+5*time.Second))
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(`{"type":"cost-state","sessionId":"sess-cost","totalCostUSD":0.9874022}` + "\n"); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	store := &Store{}
+	if err := store.Enable("sess-cost", 2*time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	w := &Warmer{Store: store, Monitor: monitor.New(monitor.Options{ProjectsDir: projects}),
+		Ping: func(ctx context.Context, claude, cwd, id, ttl string) (PingResult, error) {
+			return PingResult{CacheRead: 93664, CacheWrite: 706, Uncached: 2, CostUSD: 1.009753}, nil
+		}}
+	w.Tick(context.Background())
+	m, _ := store.Load()
+	e := m["sess-cost"]
+	if d := e.CostUSD - 0.0223508; e.Pings != 1 || d > 1e-9 || d < -1e-9 {
+		t.Errorf("pings = %d, cost = %v, want 1 ping at 0.0223508", e.Pings, e.CostUSD)
+	}
+	// An older Claude Code that doesn't restore the cost.
+	if got := pingCost(0.02, 0.98); got != 0.02 {
+		t.Errorf("pingCost without restore = %v, want 0.02", got)
+	}
+}
+
 func TestTickStopsOnMiss(t *testing.T) {
 	t.Setenv("EMBER_HOME", t.TempDir())
 	projects := t.TempDir()
