@@ -75,10 +75,9 @@ type Conversation struct {
 	// Cache state of the most recent API request.
 	LastRequestStart time.Time // best estimate of when the last request was sent
 	LastUsage        Usage
-	// CacheTTL is the cache lifetime of the conversation: "5m" or "1h". It
-	// comes from the TTL of the tokens the API actually wrote (any 5-minute
-	// writes make it "5m", the safe choice), falling back to the TTL Claude
-	// Code requested when no write has been seen yet.
+	// CacheTTL is the cache lifetime of the conversation: "5m" or "1h", the
+	// shorter of what the latest request asked for and what the latest cache
+	// write actually used.
 	CacheTTL     string
 	RequestedTTL string
 	Requests     int
@@ -316,9 +315,17 @@ func Parse(r io.Reader) (*Conversation, error) {
 		return c, err
 	}
 
-	c.CacheTTL = observedTTL
-	if c.CacheTTL == "" {
+	// Use the shorter of the TTL the latest request asked for and the TTL of
+	// the latest cache write: either one being 5m means the tail of the
+	// conversation expires after 5 minutes. A session resumed with a 5m TTL
+	// can still read older 1h entries, so its writes alone can say "1h".
+	switch {
+	case c.RequestedTTL == "5m" || observedTTL == "5m":
+		c.CacheTTL = "5m"
+	case c.RequestedTTL != "":
 		c.CacheTTL = c.RequestedTTL
+	default:
+		c.CacheTTL = observedTTL
 	}
 	for _, t := range c.Tools {
 		if !t.Done {

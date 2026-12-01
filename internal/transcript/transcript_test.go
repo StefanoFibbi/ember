@@ -19,6 +19,10 @@ func TestTTLFromCacheWrites(t *testing.T) {
 		{"5m writes win", user + "\n" + line("a", "1h", 0, 500) + "\n" + line("b", "1h", 300, 0), "5m"},
 		{"read-only turn keeps last write's TTL", user + "\n" + line("a", "1h", 300, 0) + "\n" + line("b", "1h", 0, 0), "5m"},
 		{"nothing recorded", user, ""},
+		// Resumed with CLAUDE_CODE_PROMPT_CACHE_TTL=5m: reads the old 1h prefix and writes nothing new at 5m yet.
+		{"5m requested on resume", user + "\n" + line("a", "1h", 0, 500) + "\n" + line("b", "5m", 0, 0), "5m"},
+		{"5m requested, only 1h writes seen", user + "\n" + line("a", "5m", 0, 500), "5m"},
+		{"back to 1h after a 5m turn", user + "\n" + line("a", "5m", 300, 0) + "\n" + line("b", "1h", 0, 400), "1h"},
 	}
 	for _, c := range cases {
 		conv, err := Parse(strings.NewReader(c.body))
