@@ -40,7 +40,7 @@ Usage:
   ember warm <id> [--for 2h]    keep a session's prompt cache warm (default: max_warm)
   ember unwarm <id>             stop keeping a session warm
   ember warmer                  run the warmer in this terminal
-  ember service install         run the warmer in the background on macOS (starts at login)
+  ember service install         run the warmer in the background (macOS and Windows; starts at login)
   ember service uninstall       stop and remove the background warmer
   ember service status          show whether the background warmer runs
   ember cost [--json] [--days N]  what keeping caches warm cost and saved (also --cost-report)
@@ -113,7 +113,7 @@ func main() {
 	case "unwarm":
 		err = runUnwarm(args)
 	case "warmer":
-		err = runWarmer()
+		err = runWarmer(args)
 	case "service":
 		err = runService(args)
 	case "cost", "cost-report":
@@ -179,13 +179,13 @@ func runTUI(args []string, setup bool) error {
 			_, err := hooks.SetIdleCompaction(settings, off)
 			return err
 		},
-		ServiceSupported: runtime.GOOS == "darwin",
+		ServiceSupported: service.Supported(),
 		ServiceInstalled: service.Installed,
 		SetService: func(on bool) error {
 			if on {
 				return installService()
 			}
-			return service.Uninstall()
+			return uninstallService()
 		},
 	}
 	model := tui.New(mon, act)
@@ -193,10 +193,10 @@ func runTUI(args []string, setup bool) error {
 		model = model.Setup()
 	}
 	p := tea.NewProgram(model, tea.WithAltScreen(), tea.WithMouseCellMotion())
-	// Closing the terminal window sends SIGHUP: quit cleanly so warming
-	// still stops.
+	// Closing the terminal window sends SIGHUP (SIGTERM on Windows): quit
+	// cleanly so warming still stops.
 	hup := make(chan os.Signal, 1)
-	signal.Notify(hup, syscall.SIGHUP)
+	signal.Notify(hup, syscall.SIGHUP, syscall.SIGTERM)
 	go func() {
 		if _, ok := <-hup; ok {
 			p.Quit()
@@ -381,10 +381,29 @@ func runUnwarm(args []string) error {
 	return nil
 }
 
-func runWarmer() error {
+func runWarmer(args []string) error {
+	fs := flag.NewFlagSet("warmer", flag.ContinueOnError)
+	background := fs.Bool("background", false, "run without a terminal, logging to "+service.LogPath())
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	logger := log.New(os.Stderr, "", log.LstdFlags)
+	if *background {
+		// Started at login (Windows): let go of the console window, and log
+		// to a file instead.
+		detachConsole()
+		if err := os.MkdirAll(events.Dir(), 0o700); err != nil {
+			return err
+		}
+		f, err := os.OpenFile(service.LogPath(), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		logger.SetOutput(f)
+	}
 	cfg, err := warm.LoadConfig()
 	if err != nil {
 		logger.Printf("config: %v (using defaults)", err)
@@ -405,7 +424,11 @@ func runWarmer() error {
 		},
 		Log: logger,
 	}
-	return w.Run(ctx, 20*time.Second)
+	err = w.Run(ctx, 20*time.Second)
+	if err != nil && *background {
+		logger.Printf("ember warmer stopped: %v", err)
+	}
+	return err
 }
 
 func runService(args []string) error {
@@ -419,7 +442,7 @@ func runService(args []string) error {
 		}
 		fmt.Printf("The warmer now runs in the background and starts at login.\nLog: %s\nStop it with `ember service uninstall`.\n", service.LogPath())
 	case "uninstall":
-		if err := service.Uninstall(); err != nil {
+		if err := uninstallService(); err != nil {
 			return err
 		}
 		fmt.Println("Stopped and removed the background warmer.")
@@ -635,4 +658,19 @@ func installService() error {
 		return err
 	}
 	return service.Install(bin, filepath.Dir(claude))
+}
+
+// uninstallService removes the background warmer. launchd stops it on
+// macOS; on Windows, ember stops the warmer the login item started.
+func uninstallService() error {
+	wasInstalled := service.Installed()
+	if err := service.Uninstall(); err != nil {
+		return err
+	}
+	if runtime.GOOS == "windows" && wasInstalled && warm.Running() {
+		if hb, ok := warm.ReadHeartbeat(); ok {
+			return warm.StopProcess(hb.PID)
+		}
+	}
+	return nil
 }

@@ -80,6 +80,7 @@ func ClaudePing(ctx context.Context, claude, cwd, sessionID, ttl string) (PingRe
 			cmd.Dir = cwd
 		}
 	}
+	hideWindow(cmd)
 	// Mark the process so ember's hooks ignore it.
 	cmd.Env = append(os.Environ(), events.SkipEnv+"=1")
 	if ttl == "5m" || ttl == "1h" {

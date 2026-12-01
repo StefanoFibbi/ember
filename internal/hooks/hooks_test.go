@@ -91,3 +91,41 @@ func TestSetIdleCompaction(t *testing.T) {
 		t.Errorf("settings after turning it back on: %s", raw)
 	}
 }
+
+func TestExecFormHooks(t *testing.T) {
+	defer func(old bool) { execForm = old }(execForm)
+	execForm = true
+	path := filepath.Join(t.TempDir(), "settings.json")
+	// An ember hook written in shell form earlier is replaced, not kept.
+	orig := `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"ember hook --ember"}]}]}}`
+	os.WriteFile(path, []byte(orig), 0o600)
+	bin := `C:\Users\Ste Fibbi\bin\ember.exe`
+	if _, err := Install(path, bin); err != nil {
+		t.Fatal(err)
+	}
+	var s map[string]any
+	raw, _ := os.ReadFile(path)
+	json.Unmarshal(raw, &s)
+	stop := s["hooks"].(map[string]any)["Stop"].([]any)
+	if len(stop) != 1 {
+		t.Fatalf("Stop groups = %d, want 1", len(stop))
+	}
+	h := stop[0].(map[string]any)["hooks"].([]any)[0].(map[string]any)
+	if h["command"] != bin || len(h["args"].([]any)) != 2 {
+		t.Errorf("hook = %v", h)
+	}
+	if !Installed(path) {
+		t.Error("not installed")
+	}
+	if _, err := Uninstall(path); err != nil {
+		t.Fatal(err)
+	}
+	if Installed(path) || strings.Contains(readFile(path), "ember") {
+		t.Errorf("left behind: %s", readFile(path))
+	}
+}
+
+func readFile(path string) string {
+	b, _ := os.ReadFile(path)
+	return string(b)
+}

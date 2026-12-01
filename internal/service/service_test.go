@@ -13,7 +13,7 @@ func TestRender(t *testing.T) {
 	}
 	for _, want := range []string{
 		"<string>/Users/ste/go/bin/ember</string><string>warmer</string>",
-		"<string>/Users/ste/.ember/warmer.log</string>",
+		"<string>" + xmlEscape(LogPath()) + "</string>",
 		"<string>/Users/ste/.local/bin:/usr/bin</string>",
 		"<string>dev.ember.warmer</string>",
 	} {

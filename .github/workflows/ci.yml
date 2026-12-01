@@ -12,10 +12,9 @@ jobs:
   test:
     strategy:
       matrix:
-        # macOS runners have not been picking up jobs on pull requests
-        # (they wait 15 minutes and get cancelled), so macOS runs only on
-        # pushes to main.
-        os: ${{ github.event_name == 'push' && fromJSON('["macos-latest", "ubuntu-latest"]') || fromJSON('["ubuntu-latest"]') }}
+        # Pull requests test on Linux only; pushes to main also test on macOS
+        # and Windows. (macOS runners stopped picking up pull request jobs.)
+        os: ${{ github.event_name == 'push' && fromJSON('["macos-latest", "ubuntu-latest", "windows-latest"]') || fromJSON('["ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

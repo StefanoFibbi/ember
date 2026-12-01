@@ -12,7 +12,15 @@ go install ./cmd/ember   # puts ember in $(go env GOPATH)/bin
 ember           # first run: a setup screen, then your sessions; press w on one to keep it warm
 ```
 
-The setup screen turns on live status (ember's hooks in `~/.claude/settings.json`), the background warmer (macOS, starts at login) and the warming defaults. Press `s` in ember to change them later. The same things are available as commands: `ember install` / `ember uninstall` for the hooks, `ember service install` / `uninstall` for the warmer. Changing Claude Code's settings backs up the file first and only touches ember's own hook entries and `idleCompaction`. Sessions pick up the hooks when they start or resume.
+The setup screen turns on live status (ember's hooks in `~/.claude/settings.json`), the background warmer (macOS and Windows, starts at login) and the warming defaults. Press `s` in ember to change them later. The same things are available as commands: `ember install` / `ember uninstall` for the hooks, `ember service install` / `uninstall` for the warmer. Changing Claude Code's settings backs up the file first and only touches ember's own hook entries and `idleCompaction`. Sessions pick up the hooks when they start or resume.
+
+### Windows
+
+ember runs in Windows Terminal, PowerShell or cmd (Go 1.24 or later; `go install` puts `ember.exe` in `%USERPROFILE%\go\bin`). Everything works as on macOS, with a few differences:
+
+- Paths like `~/.claude` and `~/.ember` mean `%USERPROFILE%\.claude` and `%USERPROFILE%\.ember`.
+- The hooks run `ember.exe` directly, with no shell in between, so they work whether Claude Code uses Git Bash or PowerShell.
+- The background warmer is a login item for your user (no administrator rights needed). At login a console window may flash for a moment while it starts; after that it runs without a window and logs to `%USERPROFILE%\.ember\warmer.log`. Turning it off removes the login item and stops the warmer.
 
 ## Commands
 
@@ -24,7 +32,7 @@ The setup screen turns on live status (ember's hooks in `~/.claude/settings.json
 | `ember install` / `ember uninstall` | Add or remove the hooks that give live status. |
 | `ember warm <id> [--for 2h]` / `ember unwarm <id>` | Keep a session warm, or stop. A unique prefix of the id is enough. |
 | `ember warmer` | Run the warmer in this terminal. |
-| `ember service install` / `uninstall` / `status` | Run the warmer as a macOS background service. |
+| `ember service install` / `uninstall` / `status` | Run the warmer in the background, starting at login: a launchd agent on macOS, a login item (the registry's Run key) on Windows. |
 | `ember cost [--json] [--days N]` | What keeping caches warm cost and saved. Also `ember --cost-report`. |
 | `ember config` | Show the warmer's settings. |
 | `--days N` | Include sessions active in the last N days (default 7). |

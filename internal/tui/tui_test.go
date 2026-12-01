@@ -120,9 +120,9 @@ func TestFirstRunSetup(t *testing.T) {
 	if cfg, _ := warm.LoadConfig(); time.Duration(cfg.MaxWarm) != 8*time.Hour || cfg.SetupDone {
 		t.Fatalf("config = %+v", cfg)
 	}
-	// The background warmer row can't be changed off macOS.
-	if !strings.Contains(m.View(), "macOS only") {
-		t.Error("service row should say it's macOS only")
+	// The background warmer row can't be changed where there's no service.
+	if !strings.Contains(m.View(), "macOS and Windows only") {
+		t.Error("service row should say where it's available")
 	}
 	// Jump to Done and finish.
 	for i := 0; i < 10; i++ {

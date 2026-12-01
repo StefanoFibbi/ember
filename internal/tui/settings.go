@@ -17,7 +17,8 @@ type Actions struct {
 	SetHooks          func(on bool) error
 	IdleCompactionOff func() bool
 	SetIdleCompaction func(off bool) error
-	// ServiceSupported is false where there is no background service (not macOS).
+	// ServiceSupported is false where there is no background service
+	// (anything but macOS and Windows).
 	ServiceSupported bool
 	ServiceInstalled func() bool
 	SetService       func(on bool) error
@@ -98,7 +99,7 @@ func (m *Model) settingsRows() []setting {
 		{
 			section: "Warmer",
 			label:   "Background warmer",
-			help:    "Runs ember's warmer in the background (launchd, starts at login), so sessions stay warm without a terminal open for it. Recommended: on.",
+			help:    "Runs ember's warmer in the background, starting at login, so sessions stay warm without a terminal open for it. Recommended: on.",
 			options: onOff,
 			current: func(m *Model) int { return boolIdx(call(m.act.ServiceInstalled)) },
 			apply: func(m *Model, i int) error {
@@ -170,7 +171,7 @@ func (m *Model) settingsRows() []setting {
 		},
 	}
 	if !a.ServiceSupported {
-		rows[2].disabled = "macOS only for now: run `ember warmer` in a terminal instead"
+		rows[2].disabled = "macOS and Windows only for now: run `ember warmer` in a terminal instead"
 	}
 	if m.setup {
 		rows = append(rows, setting{section: "", label: "Done", help: "Save and go to your sessions. Press s any time to change these.", finish: true})

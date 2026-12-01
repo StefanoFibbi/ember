@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -39,6 +40,23 @@ func SettingsPath() string {
 // Command is the hook command line for the given ember binary.
 func Command(bin string) string { return shellQuote(bin) + marker }
 
+// execForm makes the hooks run ember directly, with no shell: "command" is
+// the binary and "args" its arguments. Windows uses it, since hook commands
+// there go to Git Bash or PowerShell, which quote paths differently.
+var execForm = runtime.GOOS == "windows"
+
+// hookArgs are the arguments ember's hooks run it with.
+var hookArgs = []any{"hook", "--ember"}
+
+func entry(bin string) map[string]any {
+	h := map[string]any{"type": "command", "command": Command(bin), "async": true, "timeout": 10}
+	if execForm {
+		h["command"] = bin
+		h["args"] = hookArgs
+	}
+	return h
+}
+
 // Install adds ember's hooks to the settings file at path, replacing any
 // earlier ember entries. It writes a timestamped backup first and returns
 // the backup path ("" when the file did not exist).
@@ -48,12 +66,7 @@ func Install(path, bin string) (backup string, err error) {
 		for _, ev := range Events {
 			list, _ := hooks[ev].([]any)
 			list = append(list, map[string]any{
-				"hooks": []any{map[string]any{
-					"type":    "command",
-					"command": Command(bin),
-					"async":   true,
-					"timeout": 10,
-				}},
+				"hooks": []any{entry(bin)},
 			})
 			hooks[ev] = list
 		}
@@ -209,7 +222,11 @@ func hasOurs(v any) bool {
 func isOurs(h any) bool {
 	hm, _ := h.(map[string]any)
 	cmd, _ := hm["command"].(string)
-	return strings.HasSuffix(cmd, marker)
+	if strings.HasSuffix(cmd, marker) {
+		return true
+	}
+	args, _ := hm["args"].([]any)
+	return len(args) == 2 && args[0] == hookArgs[0] && args[1] == hookArgs[1]
 }
 
 func shellQuote(s string) string {
