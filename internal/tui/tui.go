@@ -43,8 +43,10 @@ type Model struct {
 	setup    bool // first-run setup is showing
 	prevView view
 	setRow   int
-	helpFrom view // the screen help was opened from
-	pickIdx  int  // highlighted option in warm.Durations
+	helpFrom view      // the screen help was opened from
+	animT    float64   // logo animation time, in seconds
+	started  time.Time // when the UI started
+	pickIdx  int       // highlighted option in warm.Durations
 	cfg      warm.Config
 	sessions []*monitor.Session
 	err      error
@@ -80,6 +82,15 @@ type scanMsg struct {
 }
 type tickMsg time.Time
 
+// frameMsg advances the logo animation.
+type frameMsg time.Time
+
+const frameEvery = 90 * time.Millisecond
+
+func frame() tea.Cmd {
+	return tea.Tick(frameEvery, func(t time.Time) tea.Msg { return frameMsg(t) })
+}
+
 func (m Model) scan() tea.Cmd {
 	return func() tea.Msg {
 		s, err := m.mon.Scan()
@@ -93,7 +104,7 @@ func tick() tea.Cmd {
 }
 
 // Init starts the first scan and the refresh timer.
-func (m Model) Init() tea.Cmd { return tea.Batch(m.scan(), tick()) }
+func (m Model) Init() tea.Cmd { return tea.Batch(m.scan(), tick(), frame()) }
 
 // Update handles input and refreshes.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -104,6 +115,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.refreshDetail(false)
 	case tickMsg:
 		return m, tea.Batch(m.scan(), tick())
+	case frameMsg:
+		if m.cfg.StillLogo || plainLogo() {
+			// Check again later, in case the animation is turned back on.
+			return m, tea.Tick(time.Second, func(t time.Time) tea.Msg { return frameMsg(t) })
+		}
+		if m.started.IsZero() {
+			m.started = time.Time(msg)
+		}
+		m.animT = time.Time(msg).Sub(m.started).Seconds()
+		return m, frame()
 	case scanMsg:
 		m.sessions, m.err, m.lastScan = msg.sessions, msg.err, time.Now()
 		m.warmList, m.warmer = msg.warm, msg.warmer

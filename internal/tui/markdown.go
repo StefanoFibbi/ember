@@ -44,7 +44,17 @@ func InitMarkdown() {
 	if mdStyle == "" {
 		mdStyle = markdownStyle()
 	}
+	darkBG = mdStyle != "light"
 }
+
+// darkBG is whether the terminal background is dark (assumed until
+// InitMarkdown checks).
+var darkBG = true
+
+func darkBackground() bool { return darkBG }
+
+// plainLogo is true where colours are off.
+func plainLogo() bool { return os.Getenv("NO_COLOR") != "" || os.Getenv("TERM") == "dumb" }
 
 // markdown renders s for a terminal of the given width. It falls back to
 // plain wrapped text if rendering fails.

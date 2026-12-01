@@ -18,7 +18,7 @@ The setup screen turns on live status (ember's hooks in `~/.claude/settings.json
 
 | Command | What it does |
 | --- | --- |
-| `ember` | Terminal UI. Enter opens a session, Enter on a sub-agent opens its work, Esc goes back, `s` opens settings, `?` shows every key, state and column. The header shows the sessions that need you, whether the warmer and live status are on, and the keys for the current screen. The first time, it opens a setup screen. |
+| `ember` | Terminal UI. Enter opens a session, Enter on a sub-agent opens its work, Esc goes back, `s` opens settings, `?` shows every key, state and column. The header shows an animated flame logo (turn the animation off in settings), the sessions that need you, whether the warmer and live status are on, and the keys for the current screen. The first time, it opens a setup screen. |
 | `ember setup` | Open the setup screen again. |
 | `ember ls [--json]` | The same list as plain text or JSON. |
 | `ember install` / `ember uninstall` | Add or remove the hooks that give live status. |

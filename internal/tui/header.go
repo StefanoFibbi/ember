@@ -9,26 +9,10 @@ import (
 	"github.com/StefanoFibbi/ember/internal/monitor"
 )
 
-// The header sits at the top of every screen, like k9s: the logo on the
-// left, then a short status, then the keys for the current screen in
-// columns on the right.
+// The header sits at the top of every screen: the animated logo, then a
+// short status, then the keys for the current screen in columns.
 
-const headerRows = 3
-
-var logoRows = [headerRows][]string{
-	{"█▀▀▀", "█▄ ▄█", "█▀▀▄", "█▀▀▀", "█▀▀▄"},
-	{"█▀▀ ", "█ ▀ █", "█▀▀▄", "█▀▀ ", "█▄▄▀"},
-	{"▀▀▀▀", "▀   ▀", "▀▀▀ ", "▀▀▀▀", "▀  ▀"},
-}
-
-// One colour per letter, from yellow to red, like embers.
-var logoColors = []lipgloss.AdaptiveColor{
-	{Light: "136", Dark: "220"},
-	{Light: "130", Dark: "214"},
-	{Light: "166", Dark: "208"},
-	{Light: "160", Dark: "202"},
-	{Light: "124", Dark: "196"},
-}
+const headerRows = 4
 
 var (
 	hintKey   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.AdaptiveColor{Light: "130", Dark: "214"})
@@ -37,16 +21,18 @@ var (
 	ruleSt    = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "250", Dark: "238"})
 )
 
-func logo() []string {
-	out := make([]string, headerRows)
-	for r := 0; r < headerRows; r++ {
-		var parts []string
-		for i, l := range logoRows[r] {
-			parts = append(parts, lipgloss.NewStyle().Foreground(logoColors[i]).Render(l))
-		}
-		out[r] = strings.Join(parts, " ")
+// logo renders the logo for the current frame.
+func (m Model) logo(withWord bool) []string {
+	if plainLogo() {
+		lines := make([]string, headerRows)
+		lines[1] = heading.Render(" ember")
+		return lines
 	}
-	return out
+	t := m.animT
+	if m.cfg.StillLogo {
+		t = 1.3 // a good-looking frame
+	}
+	return logoLines(t, withWord, darkBackground())
 }
 
 func (m Model) statusBlock(compact bool) []string {
@@ -92,10 +78,11 @@ func (m Model) statusBlock(compact bool) []string {
 		if !m.hooksOK {
 			l = warnSt.Render("○")
 		}
-		return []string{need, w + dim.Render(fmt.Sprintf(" warmer (%d)", n)), l + dim.Render(" live status")}
+		return []string{"", need, w + dim.Render(fmt.Sprintf(" warmer (%d)", n)), l + dim.Render(" live status")}
 	}
 	label := func(s string) string { return dim.Render(fmt.Sprintf("%-10s", s)) }
 	return []string{
+		"",
 		label("Sessions") + sessions,
 		label("Warmer") + warmer,
 		label("Live") + live,
@@ -140,7 +127,8 @@ func blockWidth(lines []string) int {
 	return w
 }
 
-// header renders the header and the rule under it.
+// header renders the header and the rule under it. Everything is laid out
+// from the left: logo, status, keys.
 func (m Model) header() string {
 	w := m.width
 	if w <= 0 {
@@ -148,17 +136,28 @@ func (m Model) header() string {
 	}
 	keep := func(h hint) bool { return h.key == "?" || h.key == "q" || h.key == "esc" }
 	hints := append([]hint(nil), m.hints()...)
-	left := [][]string{logo(), m.statusBlock(false)}
+	logo := m.logo(true)
+	status := m.statusBlock(false)
 	const gap = 4
-	fits := func() bool {
-		total := blockWidth(hintGrid(hints))
-		for _, b := range left {
-			total += blockWidth(b) + gap
+	blocks := func() [][]string {
+		var bs [][]string
+		for _, b := range [][]string{logo, status} {
+			if b != nil {
+				bs = append(bs, b)
+			}
 		}
-		return total <= w-2
+		return append(bs, hintGrid(hints))
 	}
-	// Make room, least useful first: shorten the status, drop minor keys,
-	// drop the logo, drop other keys, drop the status.
+	fits := func() bool {
+		total := 1
+		for i, b := range blocks() {
+			if i > 0 {
+				total += gap
+			}
+			total += blockWidth(b)
+		}
+		return total <= w
+	}
 	minor := func(h hint) bool { return h.key == "r" || h.key == "s" || h.key == "1-5" || h.key == "pgup/pgdn" }
 	dropHints := func(droppable func(hint) bool) {
 		for !fits() {
@@ -172,31 +171,42 @@ func (m Model) header() string {
 			hints = append(hints[:i], hints[i+1:]...)
 		}
 	}
+	// Make room, least useful first: shorten the status, drop minor keys,
+	// keep only the flame, drop other keys, drop the status, drop the logo.
 	if !fits() {
-		left[1] = m.statusBlock(true)
+		status = m.statusBlock(true)
 	}
 	dropHints(minor)
 	if !fits() {
-		left = left[1:]
+		logo = m.logo(false)
 	}
 	dropHints(func(h hint) bool { return !keep(h) })
 	if !fits() {
-		left = nil
+		status = nil
 	}
-	grid := hintGrid(hints)
+	if !fits() {
+		logo = nil
+	}
+	bs := blocks()
 	lines := make([]string, headerRows)
 	for r := 0; r < headerRows; r++ {
-		var l string
-		for _, b := range left {
-			l += b[r] + strings.Repeat(" ", blockWidth(b)-lipgloss.Width(b[r])+gap)
+		l := " "
+		for i, b := range bs {
+			if i > 0 {
+				l += strings.Repeat(" ", gap)
+			}
+			cellText := ""
+			if r < len(b) {
+				cellText = b[r]
+			}
+			l += cellText
+			if i < len(bs)-1 {
+				l += strings.Repeat(" ", blockWidth(b)-lipgloss.Width(cellText))
+			}
 		}
-		pad := w - 1 - lipgloss.Width(l) - blockWidth(grid)
-		if pad < 1 {
-			pad = 1
-		}
-		lines[r] = " " + l + strings.Repeat(" ", pad) + grid[r]
+		lines[r] = l
 	}
-	return strings.Join(lines, "\n") + "\n" + ruleSt.Render(strings.Repeat("─", w))
+	return strings.Join(lines, "\n") + "\n" + emberRule(w, darkBackground() && !plainLogo())
 }
 
 // headerHeight is the number of lines the header takes, rule included.

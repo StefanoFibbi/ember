@@ -158,6 +158,16 @@ func (m *Model) settingsRows() []setting {
 				return m.updateConfig(func(c *warm.Config) { c.StopOnExit = i == 0 })
 			},
 		},
+		{
+			section: "Look",
+			label:   "Animated logo",
+			help:    "The flame in the header flickers and the word shimmers. Off shows a still logo.",
+			options: onOff,
+			current: func(m *Model) int { return boolIdx(!m.cfg.StillLogo) },
+			apply: func(m *Model, i int) error {
+				return m.updateConfig(func(c *warm.Config) { c.StillLogo = i == 1 })
+			},
+		},
 	}
 	if !a.ServiceSupported {
 		rows[2].disabled = "macOS only for now: run `ember warmer` in a terminal instead"
