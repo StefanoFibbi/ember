@@ -1,0 +1,188 @@
+package warm
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/StefanoFibbi/ember/internal/events"
+	"github.com/StefanoFibbi/ember/internal/monitor"
+	"github.com/StefanoFibbi/ember/internal/transcript"
+)
+
+func session(state monitor.State, lastReq time.Time, ttl string) *monitor.Session {
+	return &monitor.Session{ID: "s1", State: state, Project: "/p", Conv: &transcript.Conversation{
+		LastRequestStart: lastReq, CacheTTL: ttl, LastActive: lastReq,
+		LastUsage: transcript.Usage{CacheRead: 70000, CacheCreation: 500},
+	}}
+}
+
+func TestDecide(t *testing.T) {
+	cfg := DefaultConfig()
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	entry := Entry{SessionID: "s1", Since: now.Add(-time.Hour), Until: now.Add(time.Hour)}
+
+	cases := []struct {
+		name   string
+		e      Entry
+		s      *monitor.Session
+		action string
+	}{
+		{"fresh cache waits", entry, session(monitor.Idle, now.Add(-10*time.Minute), "1h"), "wait"},
+		{"inside lead time pings", entry, session(monitor.Completed, now.Add(-50*time.Minute), "1h"), "ping"},
+		{"expired stops", entry, session(monitor.Idle, now.Add(-61*time.Minute), "1h"), "stop"},
+		{"working skips", entry, session(monitor.Working, now.Add(-50*time.Minute), "1h"), "skip"},
+		{"5m ttl pings near expiry", entry, session(monitor.Idle, now.Add(-4*time.Minute), "5m"), "ping"},
+		{"5m ttl waits early", entry, session(monitor.Idle, now.Add(-2*time.Minute), "5m"), "wait"},
+		{"past max warm time stops", Entry{Since: now.Add(-5 * time.Hour), Until: now.Add(-time.Minute)}, session(monitor.Idle, now.Add(-10*time.Minute), "1h"), "stop"},
+		{"missing session stops", entry, nil, "stop"},
+		{"recent ping extends expiry", Entry{Since: entry.Since, Until: entry.Until, LastPing: now.Add(-20 * time.Minute), LastPingTTL: "1h"},
+			session(monitor.Idle, now.Add(-70*time.Minute), "1h"), "wait"},
+	}
+	for _, c := range cases {
+		if got := Decide(cfg, c.e, c.s, now); got.Action != c.action {
+			t.Errorf("%s: got %s (%s), want %s", c.name, got.Action, got.Reason, c.action)
+		}
+	}
+
+	// A cleared conversation stops even with StopOnExit off.
+	s := session(monitor.Ended, now.Add(-10*time.Minute), "1h")
+	s.Event = &events.Event{HookEventName: "SessionEnd", Reason: "clear", At: now.Add(-time.Minute)}
+	if got := Decide(cfg, entry, s, now); got.Action != "stop" {
+		t.Errorf("cleared: got %s", got.Action)
+	}
+	s.Event.Reason = "prompt_input_exit"
+	if got := Decide(cfg, entry, s, now); got.Action != "wait" {
+		t.Errorf("exited, StopOnExit off: got %s", got.Action)
+	}
+	cfg.StopOnExit = true
+	if got := Decide(cfg, entry, s, now); got.Action != "stop" {
+		t.Errorf("exited, StopOnExit on: got %s", got.Action)
+	}
+}
+
+// writeSession writes a transcript whose last request started at `at`.
+func writeSession(t *testing.T, projects, id string, at time.Time) string {
+	t.Helper()
+	dir := filepath.Join(projects, "-p")
+	os.MkdirAll(dir, 0o700)
+	path := filepath.Join(dir, id+".jsonl")
+	u := `{"type":"user","uuid":"u1","sessionId":"` + id + `","timestamp":"` + at.UTC().Format(time.RFC3339Nano) + `","cwd":"/p","message":{"role":"user","content":"hi"}}`
+	a := `{"type":"assistant","uuid":"a1","parentUuid":"u1","sessionId":"` + id + `","timestamp":"` + at.Add(time.Minute).UTC().Format(time.RFC3339Nano) + `","cwd":"/p","promptCacheRequested":"1h","message":{"id":"m1","role":"assistant","stop_reason":"end_turn","usage":{"input_tokens":2,"cache_read_input_tokens":70000,"cache_creation_input_tokens":500,"output_tokens":5},"content":[{"type":"text","text":"hello"}]}}`
+	if err := os.WriteFile(path, []byte(u+"\n"+a+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestTickPingsAndRecords(t *testing.T) {
+	t.Setenv("EMBER_HOME", t.TempDir())
+	projects := t.TempDir()
+	path := writeSession(t, projects, "sess-0001", time.Now().Add(-50*time.Minute))
+	// A fork transcript that the warmer must delete.
+	fork := filepath.Join(filepath.Dir(path), "fork-0001.jsonl")
+	os.WriteFile(fork, []byte("{}\n"), 0o600)
+
+	store := &Store{}
+	if err := store.Enable("sess-0001", 2*time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	w := &Warmer{
+		Store:   store,
+		Monitor: monitor.New(monitor.Options{ProjectsDir: projects}),
+		Ping: func(ctx context.Context, claude, cwd, id string) (PingResult, error) {
+			calls++
+			return PingResult{SessionID: id, ForkID: "fork-0001", CacheRead: 70500, CacheWrite: 300, Uncached: 2, CostUSD: 0.015, TTL: "1h"}, nil
+		},
+	}
+	w.Tick(context.Background())
+	if calls != 1 {
+		t.Fatalf("pings = %d, want 1", calls)
+	}
+	if _, err := os.Stat(fork); !os.IsNotExist(err) {
+		t.Error("fork transcript not removed")
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Error("original transcript removed!")
+	}
+	m, _ := store.Load()
+	e := m["sess-0001"]
+	if e.Pings != 1 || e.LastPing.IsZero() || !e.Active() {
+		t.Errorf("entry after ping = %+v", e)
+	}
+	// Right after a successful ping, nothing is due.
+	w.Tick(context.Background())
+	if calls != 1 {
+		t.Errorf("pinged again too soon (calls = %d)", calls)
+	}
+	if !Running() {
+		t.Error("heartbeat not written")
+	}
+}
+
+func TestTickStopsOnMiss(t *testing.T) {
+	t.Setenv("EMBER_HOME", t.TempDir())
+	projects := t.TempDir()
+	writeSession(t, projects, "sess-0002", time.Now().Add(-50*time.Minute))
+	store := &Store{}
+	store.Enable("sess-0002", time.Hour)
+	w := &Warmer{Store: store, Monitor: monitor.New(monitor.Options{ProjectsDir: projects}),
+		Ping: func(ctx context.Context, claude, cwd, id string) (PingResult, error) {
+			return PingResult{ForkID: "fork-0002", CacheRead: 11000, CacheWrite: 60000}, nil
+		}}
+	w.Tick(context.Background())
+	e := (func() Entry { m, _ := store.Load(); return m["sess-0002"] })()
+	if e.Active() {
+		t.Fatal("still warming after a cache miss")
+	}
+}
+
+func TestTickStopsAfterRepeatedFailures(t *testing.T) {
+	t.Setenv("EMBER_HOME", t.TempDir())
+	projects := t.TempDir()
+	writeSession(t, projects, "sess-0003", time.Now().Add(-50*time.Minute))
+	store := &Store{}
+	store.Enable("sess-0003", time.Hour)
+	w := &Warmer{Store: store, Monitor: monitor.New(monitor.Options{ProjectsDir: projects}), MaxFailures: 2,
+		Ping: func(ctx context.Context, claude, cwd, id string) (PingResult, error) {
+			return PingResult{}, errors.New("network down")
+		}}
+	w.Tick(context.Background())
+	if m, _ := store.Load(); !m["sess-0003"].Active() {
+		t.Fatal("stopped after one failure")
+	}
+	w.Tick(context.Background())
+	if m, _ := store.Load(); m["sess-0003"].Active() {
+		t.Fatal("still warming after repeated failures")
+	}
+}
+
+func TestRemoveForkRefusesOriginal(t *testing.T) {
+	dir := t.TempDir()
+	orig := filepath.Join(dir, "abcdef12.jsonl")
+	os.WriteFile(orig, []byte("{}"), 0o600)
+	for _, bad := range []string{"", "abcdef12", "../x", "*", "a/b"} {
+		if err := RemoveFork(orig, "abcdef12", bad); err == nil {
+			t.Errorf("RemoveFork(%q) should refuse", bad)
+		}
+	}
+	if _, err := os.Stat(orig); err != nil {
+		t.Fatal("original removed")
+	}
+}
+
+func TestConfigDefaults(t *testing.T) {
+	t.Setenv("EMBER_HOME", t.TempDir())
+	os.WriteFile(filepath.Join(events.Dir(), "config.json"), []byte(`{"max_warm":"90m"}`), 0o600)
+	c, err := LoadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if time.Duration(c.MaxWarm) != 90*time.Minute || time.Duration(c.LeadHour) != 15*time.Minute || c.MinReadShare != 0.9 {
+		t.Errorf("config = %+v", c)
+	}
+}

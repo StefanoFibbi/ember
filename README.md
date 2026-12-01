@@ -1,6 +1,6 @@
 # ember
 
-See your Claude Code sessions in one place: which ones need you, what their sub-agents did, and whether their prompt cache is still warm. Keeping caches warm automatically is the next step.
+See your Claude Code sessions in one place: which ones need you, what their sub-agents did, and whether their prompt cache is still warm. Pick the sessions you'll come back to, and ember keeps their caches warm while you're away, for a time limit you set.
 
 ## Install (from source)
 
@@ -10,7 +10,8 @@ Needs Go 1.24 or later.
 git clone https://github.com/StefanoFibbi/ember && cd ember
 go install ./cmd/ember   # puts ember in $(go env GOPATH)/bin
 ember install   # optional, recommended: adds ember's hooks to ~/.claude/settings.json
-ember           # open the session list
+ember service install   # run the warmer in the background (macOS, starts at login)
+ember           # open the session list, press w on a session to keep it warm
 ```
 
 `ember install` backs up your settings file first and only adds its own hook entries. `ember uninstall` removes them again. Sessions pick up the hooks when they start or resume.
@@ -22,6 +23,10 @@ ember           # open the session list
 | `ember` | Terminal UI. Enter opens a session, Enter on a sub-agent opens its work, Esc goes back. |
 | `ember ls [--json]` | The same list as plain text or JSON. |
 | `ember install` / `ember uninstall` | Add or remove the hooks that give live status. |
+| `ember warm <id> [--for 2h]` / `ember unwarm <id>` | Keep a session warm, or stop. A unique prefix of the id is enough. |
+| `ember warmer` | Run the warmer in this terminal. |
+| `ember service install` / `uninstall` / `status` | Run the warmer as a macOS background service. |
+| `ember config` | Show the warmer's settings. |
 | `--days N` | Include sessions active in the last N days (default 7). |
 
 ## How it knows what a session needs
@@ -42,6 +47,32 @@ ember           # open the session list
 | working | Claude is working |
 | idle | Finished and seen, or older than a day |
 | ended | The Claude Code process exited (needs hooks) |
+
+## Keeping caches warm
+
+A cache entry expires after its TTL (1 hour on a Claude subscription, 5 minutes by default with an API key) unless a request reads it. For each session you mark as warm, the warmer waits until the cache is about to expire, then runs
+
+```
+claude -p --resume <session> --fork-session --max-turns 1 "Reply with only the word: ok"
+```
+
+on a throwaway copy of the session. That request reads the whole cached conversation, which restarts the cache timer, and costs a cache read plus a few output tokens: about $0.015 for a 75k-token session on Opus 5.5, against about $0.60 to rebuild it. Your conversation itself is never written to, and ember deletes the copy right after.
+
+Warming stops on its own when:
+
+- the max warm time runs out (`max_warm`, default 4h),
+- a ping reads less than 90% from the cache (`min_read_share`), because a miss costs as much as a rebuild,
+- the cache expired before ember could ping (for example the warmer wasn't running),
+- three pings in a row fail, or the conversation is cleared with `/clear`,
+- the Claude Code process exits, if you set `stop_on_exit`.
+
+While Claude is working, its own requests keep the cache warm, so ember doesn't ping.
+
+Settings live in `~/.ember/config.json` (`ember config` shows them). Pings are logged to `~/.ember/pings.jsonl`, and the background warmer logs to `~/.ember/warmer.log`.
+
+**Idle compaction:** Claude Code compacts long conversations (200k+ tokens) after about an hour idle on the 1-hour TTL, replacing the history with a summary. That defeats warming, so if you warm long sessions, add `"idleCompaction": false` to `~/.claude/settings.json`. It's a global setting.
+
+**API key with a 5-minute TTL:** ember pings about every 4 minutes. For long breaks it's usually cheaper to set `CLAUDE_CODE_PROMPT_CACHE_TTL=1h`, so ember only pings about once an hour.
 
 ## Spikes
 

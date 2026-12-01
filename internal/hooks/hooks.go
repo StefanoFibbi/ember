@@ -199,3 +199,15 @@ func shellQuote(s string) string {
 	}
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
+
+// IdleCompactionOff reports whether "idleCompaction": false is set in the
+// settings file. Idle compaction would summarise a warmed conversation after
+// about an hour, which defeats keeping its cache warm.
+func IdleCompactionOff(path string) bool {
+	settings, err := load(path)
+	if err != nil {
+		return false
+	}
+	v, ok := settings["idleCompaction"].(bool)
+	return ok && !v
+}

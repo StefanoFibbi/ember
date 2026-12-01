@@ -3,11 +3,16 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
+	"log"
 	"os"
+	"os/exec"
+	"os/signal"
 	"path/filepath"
+	"syscall"
 	"text/tabwriter"
 	"time"
 
@@ -16,18 +21,26 @@ import (
 	"github.com/StefanoFibbi/ember/internal/events"
 	"github.com/StefanoFibbi/ember/internal/hooks"
 	"github.com/StefanoFibbi/ember/internal/monitor"
+	"github.com/StefanoFibbi/ember/internal/service"
 	"github.com/StefanoFibbi/ember/internal/tui"
+	"github.com/StefanoFibbi/ember/internal/warm"
 )
 
 var version = "dev"
 
-const usage = `ember: see your Claude Code sessions and what they need from you.
+const usage = `ember: see your Claude Code sessions, what they need from you, and keep their caches warm.
 
 Usage:
-  ember               open the session list (terminal UI)
-  ember ls [--json]   print the session list
-  ember install       add ember's hooks to ~/.claude/settings.json (live status)
-  ember uninstall     remove ember's hooks
+  ember                    open the session list (terminal UI; w toggles warming)
+  ember ls [--json]        print the session list
+  ember warm <id> [--for 2h]  keep a session's prompt cache warm (default: max_warm from config)
+  ember unwarm <id>        stop keeping a session warm
+  ember warmer             run the warmer in this terminal
+  ember service install    run the warmer in the background on macOS (starts at login)
+  ember service uninstall  stop and remove the background warmer
+  ember config             show settings and where to change them
+  ember install            add ember's hooks to ~/.claude/settings.json (live status)
+  ember uninstall          remove ember's hooks
   ember version
 
 Options for ember and ember ls:
@@ -50,6 +63,16 @@ func main() {
 		err = runInstall()
 	case "uninstall":
 		err = runUninstall()
+	case "warm":
+		err = runWarm(args)
+	case "unwarm":
+		err = runUnwarm(args)
+	case "warmer":
+		err = runWarmer()
+	case "service":
+		err = runService(args)
+	case "config":
+		err = runConfig()
 	case "hook":
 		// Called by Claude Code. Never fail: a hook error must not disturb a session.
 		_ = events.Record(os.Stdin)
@@ -83,7 +106,8 @@ func runTUI(args []string) error {
 	if err != nil {
 		return err
 	}
-	p := tea.NewProgram(tui.New(mon, hooks.Installed(hooks.SettingsPath())), tea.WithAltScreen(), tea.WithMouseCellMotion())
+	settings := hooks.SettingsPath()
+	p := tea.NewProgram(tui.New(mon, hooks.Installed(settings), hooks.IdleCompactionOff(settings)), tea.WithAltScreen(), tea.WithMouseCellMotion())
 	_, err = p.Run()
 	return err
 }
@@ -177,4 +201,172 @@ func clip(s string, n int) string {
 		return s
 	}
 	return string(r[:n-1]) + "…"
+}
+
+// resolveSession accepts a full session id or a unique prefix of one.
+func resolveSession(arg string) (*monitor.Session, error) {
+	sessions, err := monitor.New(monitor.Options{}).Scan()
+	if err != nil {
+		return nil, err
+	}
+	var found *monitor.Session
+	for _, s := range sessions {
+		if s.ID == arg {
+			return s, nil
+		}
+		if len(arg) >= 4 && len(s.ID) > len(arg) && s.ID[:len(arg)] == arg {
+			if found != nil {
+				return nil, fmt.Errorf("%q matches more than one session", arg)
+			}
+			found = s
+		}
+	}
+	if found == nil {
+		return nil, fmt.Errorf("no recent session matches %q (see `ember ls`)", arg)
+	}
+	return found, nil
+}
+
+func runWarm(args []string) error {
+	fs := flag.NewFlagSet("warm", flag.ContinueOnError)
+	dur := fs.Duration("for", 0, "how long to keep it warm (default: max_warm from config)")
+	id := ""
+	if len(args) > 0 && args[0] != "" && args[0][0] != '-' {
+		id, args = args[0], args[1:]
+	}
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if id == "" && fs.NArg() > 0 {
+		id = fs.Arg(0)
+	}
+	if id == "" {
+		return fmt.Errorf("usage: ember warm <session-id> [--for 2h]")
+	}
+	s, err := resolveSession(id)
+	if err != nil {
+		return err
+	}
+	cfg, _ := warm.LoadConfig()
+	d := time.Duration(cfg.MaxWarm)
+	if *dur > 0 {
+		d = *dur
+	}
+	if err := (&warm.Store{}).Enable(s.ID, d); err != nil {
+		return err
+	}
+	fmt.Printf("Keeping %q warm until %s.\n", s.Title, time.Now().Add(d).Format("15:04"))
+	if !warm.Running() {
+		fmt.Println("The warmer isn't running yet: start it with `ember service install`, or `ember warmer` in another terminal.")
+	}
+	return nil
+}
+
+func runUnwarm(args []string) error {
+	if len(args) != 1 {
+		return fmt.Errorf("usage: ember unwarm <session-id>")
+	}
+	id := args[0]
+	if s, err := resolveSession(id); err == nil {
+		id = s.ID
+	}
+	if err := (&warm.Store{}).Disable(id); err != nil {
+		return err
+	}
+	fmt.Println("Stopped warming", id)
+	return nil
+}
+
+func runWarmer() error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	logger := log.New(os.Stderr, "", log.LstdFlags)
+	cfg, err := warm.LoadConfig()
+	if err != nil {
+		logger.Printf("config: %v (using defaults)", err)
+	}
+	claude := cfg.Claude
+	if claude == "" {
+		claude, _ = exec.LookPath("claude")
+	}
+	if claude == "" {
+		return fmt.Errorf("can't find the claude command; set \"claude\" in %s", filepath.Join(events.Dir(), "config.json"))
+	}
+	logger.Printf("ember warmer started (claude: %s, max warm %s)", claude, time.Duration(cfg.MaxWarm))
+	w := &warm.Warmer{
+		Store:   &warm.Store{},
+		Monitor: monitor.New(monitor.Options{}),
+		Ping: func(ctx context.Context, _, cwd, id string) (warm.PingResult, error) {
+			return warm.ClaudePing(ctx, claude, cwd, id)
+		},
+		Log: logger,
+	}
+	return w.Run(ctx, 20*time.Second)
+}
+
+func runService(args []string) error {
+	if len(args) != 1 {
+		return fmt.Errorf("usage: ember service install|uninstall|status")
+	}
+	switch args[0] {
+	case "install":
+		bin, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		if r, err := filepath.EvalSymlinks(bin); err == nil {
+			bin = r
+		}
+		claude, err := exec.LookPath("claude")
+		if err != nil {
+			return fmt.Errorf("can't find the claude command on your PATH")
+		}
+		// Remember where claude lives: launchd starts with a minimal PATH.
+		cfg, _ := warm.LoadConfig()
+		cfg.Claude = claude
+		if err := warm.SaveConfig(cfg); err != nil {
+			return err
+		}
+		if err := service.Install(bin, filepath.Dir(claude)); err != nil {
+			return err
+		}
+		fmt.Printf("The warmer now runs in the background and starts at login.\nLog: %s\nStop it with `ember service uninstall`.\n", service.LogPath())
+	case "uninstall":
+		if err := service.Uninstall(); err != nil {
+			return err
+		}
+		fmt.Println("Stopped and removed the background warmer.")
+	case "status":
+		hb, ok := warm.ReadHeartbeat()
+		switch {
+		case warm.Running():
+			fmt.Printf("Running (pid %d), keeping %d session(s) warm.\n", hb.PID, hb.Warming)
+		case ok:
+			fmt.Printf("Not running. Last seen %s.\n", hb.At.Format(time.RFC1123))
+		default:
+			fmt.Println("Not running.")
+		}
+		fmt.Println("Installed as a background service:", service.Installed())
+	default:
+		return fmt.Errorf("usage: ember service install|uninstall|status")
+	}
+	return nil
+}
+
+func runConfig() error {
+	cfg, err := warm.LoadConfig()
+	if err != nil {
+		fmt.Println("warning:", err)
+	}
+	raw, _ := json.MarshalIndent(cfg, "", "  ")
+	fmt.Println(string(raw))
+	fmt.Printf("\nEdit %s to change these. Durations look like \"4h\" or \"90s\".\n", filepath.Join(events.Dir(), "config.json"))
+	fmt.Println("max_warm: how long a session stays warm after you turn warming on.")
+	fmt.Println("lead_1h / lead_5m: how long before the cache expires ember pings, for each TTL.")
+	fmt.Println("min_read_share: a ping that reads less than this share from the cache stops warming.")
+	fmt.Println("stop_on_exit: stop warming when the Claude Code process for the session exits.")
+	if !hooks.IdleCompactionOff(hooks.SettingsPath()) {
+		fmt.Println("\nTip: Claude Code compacts long conversations after about an hour idle. Add \"idleCompaction\": false to ~/.claude/settings.json so warmed sessions keep their full history.")
+	}
+	return nil
 }
