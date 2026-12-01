@@ -357,11 +357,6 @@ func (m Model) settingsView() string {
 	if m.flash != "" {
 		b.WriteString("\n" + heading.Render(m.flash) + "\n")
 	}
-	help := "↑/↓ choose · ←/→ change · esc back"
-	if m.setup {
-		help = "↑/↓ choose · ←/→ change · enter on Done (or esc) to finish"
-	}
-	b.WriteString("\n" + dim.Render(help))
 	return b.String()
 }
 

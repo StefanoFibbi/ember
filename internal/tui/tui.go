@@ -26,6 +26,7 @@ const (
 	sessionView
 	agentView
 	settingsView
+	helpView
 )
 
 // Model is the bubbletea model.
@@ -42,7 +43,8 @@ type Model struct {
 	setup    bool // first-run setup is showing
 	prevView view
 	setRow   int
-	pickIdx  int // highlighted option in warm.Durations
+	helpFrom view // the screen help was opened from
+	pickIdx  int  // highlighted option in warm.Durations
 	cfg      warm.Config
 	sessions []*monitor.Session
 	err      error
@@ -98,7 +100,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
-		m.vp.Width, m.vp.Height = msg.Width, msg.Height-3
+		m.vp.Width, m.vp.Height = msg.Width, max(3, msg.Height-3)
 		m.refreshDetail(false)
 	case tickMsg:
 		return m, tea.Batch(m.scan(), tick())
@@ -123,6 +125,30 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if m.view == helpView {
+		switch k.String() {
+		case "esc", "?", "q", "left", "backspace":
+			m.view = m.helpFrom
+			m.refreshDetail(false)
+		case "ctrl+c":
+			return m, tea.Quit
+		default:
+			var cmd tea.Cmd
+			m.vp, cmd = m.vp.Update(k)
+			return m, cmd
+		}
+		return m, nil
+	}
+	if k.String() == "?" && m.picking == "" {
+		m.helpFrom = m.view
+		if m.view == settingsView {
+			m.helpFrom = settingsView
+		}
+		m.view = helpView
+		m.vp.SetContent(m.helpText())
+		m.vp.GotoTop()
+		return m, nil
+	}
 	if m.view == settingsView {
 		return m.settingsKey(k)
 	}
@@ -273,7 +299,7 @@ func (m Model) pickerLine() string {
 	}
 	until := time.Now().Add(warm.Durations[m.pickIdx]).Format("15:04")
 	return heading.Render("Keep warm for: ") + strings.Join(opts, " ") +
-		"  until " + until + dim.Render("  ←/→ choose · enter confirm · esc cancel")
+		"  until " + until
 }
 
 // defaultPick is the picker option that starts highlighted: the configured
@@ -319,7 +345,7 @@ func (m *Model) session() *monitor.Session {
 }
 
 func (m *Model) refreshDetail(top bool) {
-	if m.view == listView || m.view == settingsView {
+	if m.view == listView || m.view == settingsView || m.view == helpView {
 		return
 	}
 	s := m.session()
@@ -376,20 +402,26 @@ func stateIcon(s monitor.State) string {
 
 // View renders the current screen.
 func (m Model) View() string {
+	bar := m.keyBar(m.hints())
 	switch m.view {
 	case settingsView:
-		return m.settingsView()
+		return m.pinBottom(m.settingsView(), bar)
+	case helpView:
+		return m.pinBottom(m.vp.View(), bar)
 	case sessionView, agentView:
-		help := "↑/↓ sub-agent · enter open · w keep warm on/off · s settings · pgup/pgdn scroll · esc back · " + m.quitHelp()
-		if m.view == agentView {
-			help = "pgup/pgdn scroll · esc back · " + m.quitHelp()
-		}
+		above := ""
 		if m.picking != "" {
-			help = m.pickerLine()
+			above = m.pickerLine()
+		} else if m.flash != "" {
+			above = heading.Render(clip(m.flash, max(10, m.width-2)))
 		}
-		return m.vp.View() + "\n" + dim.Render(help)
+		return m.pinBottom(m.vp.View()+"\n"+above, bar)
 	}
-	return m.listView()
+	foot := bar
+	if m.picking != "" {
+		foot = m.pickerLine() + "\n" + bar
+	}
+	return m.pinBottom(m.listView(), foot)
 }
 
 func (m Model) listView() string {
@@ -428,7 +460,13 @@ func (m Model) listView() string {
 	header := fmt.Sprintf("  %-16s %-*s %-12s %6s  %-4s %-11s %-13s %-10s %s", "STATE", titleW, "SESSION", "PROJECT", "ACTIVE", "TTL", "EXPIRES IN", "KEPT WARM", "NEXT PING", "AGENTS")
 	b.WriteString(dim.Render(header) + "\n")
 
-	rows := max(1, m.height-8)
+	// Lines that aren't session rows: what's above, plus the current
+	// session's detail, the message line, the picker, the key bar and a gap.
+	fixed := strings.Count(b.String(), "\n") + 1 + 3 + 2 + 2
+	if m.picking != "" {
+		fixed++
+	}
+	rows := max(1, m.height-fixed)
 	start := 0
 	if m.cursor >= rows {
 		start = m.cursor - rows + 1
@@ -469,11 +507,6 @@ func (m Model) listView() string {
 	}
 	if m.flash != "" {
 		b.WriteString("\n" + heading.Render(m.flash))
-	}
-	if m.picking != "" {
-		b.WriteString("\n" + m.pickerLine())
-	} else {
-		b.WriteString("\n" + dim.Render("↑/↓ move · enter details · w keep warm on/off · s settings · r refresh · "+m.quitHelp()))
 	}
 	return b.String()
 }
@@ -733,14 +766,6 @@ func (m Model) warmLong(s *monitor.Session, now time.Time) string {
 		out += pad + dim.Render("Claude Code may compact this conversation after about an hour idle. Set \"idleCompaction\": false to keep its full history.")
 	}
 	return out
-}
-
-// quitHelp is the quit hint, warning that quitting stops warming.
-func (m Model) quitHelp() string {
-	if n := m.activeWarm(); n > 0 && !m.cfg.KeepWarmAfterQuit {
-		return fmt.Sprintf("q quit (stops warming %d session%s)", n, plural(n))
-	}
-	return "q quit"
 }
 
 func plural(n int) string {

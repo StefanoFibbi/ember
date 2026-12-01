@@ -153,3 +153,24 @@ func TestSettingsFromList(t *testing.T) {
 		t.Error("esc should go back")
 	}
 }
+
+func TestKeyBarKeepsHelpAndQuit(t *testing.T) {
+	t.Setenv("EMBER_HOME", t.TempDir())
+	m := New(nil, Actions{})
+	m.width, m.height = 50, 20
+	bar := m.keyBar(m.hints())
+	if !strings.Contains(bar, "help") || !strings.Contains(bar, "quit") || strings.Contains(bar, "refresh") {
+		t.Errorf("narrow bar = %q", bar)
+	}
+	if lines := strings.Count(m.View(), "\n") + 1; lines != 20 {
+		t.Errorf("view is %d lines, want the bar pinned on line 20", lines)
+	}
+	m = press(m, "?")
+	if m.view != helpView || !strings.Contains(m.helpText(), "EXPIRES IN") {
+		t.Fatal("? should open help")
+	}
+	m = press(m, "esc")
+	if m.view != listView {
+		t.Error("esc should close help")
+	}
+}
