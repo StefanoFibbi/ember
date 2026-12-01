@@ -1,8 +1,13 @@
 name: ci
+# CI runs on pushes to main, when a pull request is opened, reopened or
+# marked ready for review (not on every push to it), and by hand from the
+# Actions tab (Run workflow).
 on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, reopened, ready_for_review]
+  workflow_dispatch:
 jobs:
   test:
     strategy:
