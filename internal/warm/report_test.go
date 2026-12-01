@@ -73,3 +73,37 @@ func TestPriceOf(t *testing.T) {
 		t.Error("unknown model reported as known")
 	}
 }
+
+// Ste's log from 2026-12-01: the first pings were logged with the session's
+// restored cost (about $1) included.
+func TestCostReportCorrectsRestoredCost(t *testing.T) {
+	t0 := time.Date(2026, 12, 1, 11, 0, 0, 0, time.UTC)
+	pings := []PingResult{
+		{SessionID: "s1", At: t0, CacheRead: 83191, CacheWrite: 3264, Uncached: 2, CostUSD: 1.0302404, TTL: "1h"},
+		{SessionID: "s1", At: t0.Add(30 * time.Minute), CacheRead: 90556, CacheWrite: 706, Uncached: 2, CostUSD: 1.0091314, TTL: "5m"},
+		{SessionID: "s1", At: t0.Add(80 * time.Minute), CacheRead: 186904, Uncached: 2, CostUSD: 0.03746880000000008, ReportedCostUSD: 1.4},
+	}
+	conv := &transcript.Conversation{Model: "claude-opus-5-5", CacheTTL: "5m"}
+	r := CostReport(pings, map[string]*transcript.Conversation{"s1": conv}, 0.9)[0]
+	if r.Corrected != 2 {
+		t.Fatalf("corrected = %d, want 2", r.Corrected)
+	}
+	// 0.0166+0.0261 + 0.0181+0.0035 + 0.0375 ≈ $0.10, not $2.08.
+	if r.PingCost > 0.12 || r.PingCost < 0.09 {
+		t.Errorf("ping cost = %.4f", r.PingCost)
+	}
+	// The last ping matches its logged cost to the cent.
+	if got := TokenCost("claude-opus-5-5", pings[2]); math.Abs(got-0.0374) > 0.0005 {
+		t.Errorf("token cost = %.4f", got)
+	}
+	// 5m cache at 187k: about $0.46 an hour of pings vs a $0.90 rebuild.
+	if r.TTL != "5m" || math.Abs(r.HourlyPingCost-0.465) > 0.02 || math.Abs(r.RebuildUSD-0.897) > 0.02 {
+		t.Errorf("break-even inputs: %+v", r)
+	}
+	if h := r.BreakEven.Hours(); h < 1.8 || h > 2.1 {
+		t.Errorf("break even = %s", r.BreakEven)
+	}
+	if h := r.BreakEven1h.Hours(); h < 35 {
+		t.Errorf("1h break even = %s", r.BreakEven1h)
+	}
+}

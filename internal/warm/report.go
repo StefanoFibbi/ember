@@ -75,6 +75,20 @@ func PriceOf(model string) (Price, bool) {
 	return Price{4, 0.20}, false
 }
 
+// TokenCost is what a ping's tokens cost at list prices: cache reads,
+// cache writes (at its TTL's rate), uncached input and output.
+func TokenCost(model string, p PingResult) float64 {
+	pr, _ := PriceOf(model)
+	write := 1.25
+	if p.TTL == "1h" {
+		write = 2
+	}
+	return (float64(p.CacheRead)*pr.CacheRead +
+		float64(p.CacheWrite)*pr.Input*write +
+		float64(p.Uncached)*pr.Input +
+		float64(p.Output)*pr.Input*5) / 1e6
+}
+
 // RebuildCost is what reading `tokens` from the cache would have cost
 // extra had the cache been cold: writing them again instead of reading.
 func RebuildCost(model, ttl string, tokens int) float64 {
@@ -100,6 +114,21 @@ type SessionCost struct {
 	Net       float64   `json:"net_saved_usd"`
 	LastPing  time.Time `json:"last_ping"`
 	Estimated bool      `json:"estimated,omitempty"` // model price unknown
+	// Corrected counts pings whose logged cost included the session's
+	// earlier spend and was recomputed from tokens.
+	Corrected int `json:"corrected,omitempty"`
+	// TTL and Context describe the cache at the last good ping, and
+	// HourlyPingCost, RebuildUSD and BreakEven what warming it costs: pings
+	// per hour, one rebuild, and how long warming stays cheaper than a
+	// rebuild.
+	TTL            string        `json:"ttl,omitempty"`
+	Context        int           `json:"context_tokens,omitempty"`
+	HourlyPingCost float64       `json:"hourly_ping_cost_usd,omitempty"`
+	RebuildUSD     float64       `json:"rebuild_usd,omitempty"`
+	BreakEven      time.Duration `json:"break_even_ns,omitempty"`
+	BreakEven1h    time.Duration `json:"break_even_1h_ns,omitempty"` // the same with a 1h cache
+
+	lastHit PingResult
 }
 
 // CostReport works out, per session, what ember's pings cost and what they
@@ -123,10 +152,25 @@ func CostReport(pings []PingResult, convs map[string]*transcript.Conversation, m
 	for _, id := range order {
 		ps := bySession[id]
 		sc := SessionCost{SessionID: id}
+		model := ""
+		if c := convs[id]; c != nil {
+			model = c.Model
+		}
 		var hits []time.Time
 		for _, p := range ps {
 			sc.Pings++
-			sc.PingCost += p.CostUSD
+			cost := p.CostUSD
+			// Pings logged before ember took out the session's restored
+			// cost include the session's earlier spend. Those entries have
+			// no reported cost; recompute them from their tokens.
+			if est := TokenCost(model, p); p.ReportedCostUSD == 0 && cost > 3*est && cost-est > 0.10 {
+				cost = est
+				sc.Corrected++
+			}
+			sc.PingCost += cost
+			if p.Error == "" && p.ReadShare() >= minReadShare {
+				sc.lastHit = p
+			}
 			if p.Error != "" || p.ReadShare() < minReadShare {
 				sc.Misses++
 				continue
@@ -171,6 +215,22 @@ func CostReport(pings []PingResult, convs map[string]*transcript.Conversation, m
 			}
 		}
 		sc.Net = sc.Avoided - sc.PingCost
+		if h := sc.lastHit; h.SessionID != "" {
+			sc.TTL = "5m"
+			if c := convs[id]; c != nil && c.CacheTTL != "" {
+				sc.TTL = c.CacheTTL
+			}
+			sc.Context = h.CacheRead + h.CacheWrite + h.Uncached
+			per := TokenCost(model, h)
+			interval := transcript.TTLDuration(sc.TTL) - 10*time.Second
+			sc.HourlyPingCost = per * float64(time.Hour) / float64(interval)
+			sc.RebuildUSD = RebuildCost(model, sc.TTL, sc.Context)
+			if sc.HourlyPingCost > 0 {
+				sc.BreakEven = time.Duration(sc.RebuildUSD / sc.HourlyPingCost * float64(time.Hour))
+				hourly1h := per * float64(time.Hour) / float64(time.Hour-10*time.Second)
+				sc.BreakEven1h = time.Duration(RebuildCost(model, "1h", sc.Context) / hourly1h * float64(time.Hour))
+			}
+		}
 		out = append(out, sc)
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].LastPing.After(out[j].LastPing) })

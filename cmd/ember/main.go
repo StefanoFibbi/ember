@@ -536,6 +536,30 @@ func runCost(args []string) error {
 	fmt.Println("would have expired, but ember had kept it warm. REBUILDS AVOIDED is what re-caching that context would")
 	fmt.Println("have cost on those resumes. NET SAVED = rebuilds avoided - ping cost.")
 	fmt.Println("Prices are API list prices. On a Claude subscription (Pro/Max) you don't pay these; they show the usage saved.")
+	corrected := 0
+	for _, r := range rows {
+		corrected += r.Corrected
+	}
+	if corrected > 0 {
+		fmt.Printf("%d ping cost(s) were logged with the session's earlier spend included (before ember fixed that) and were recomputed from their tokens.\n", corrected)
+	}
+	fmt.Println()
+	fmt.Println("Is warming worth it? Pings cost a little every interval; a rebuild costs once, when you come back to a cold cache.")
+	for _, r := range rows {
+		if r.HourlyPingCost == 0 {
+			continue
+		}
+		title := r.Title
+		if title == "" {
+			title = r.SessionID
+		}
+		fmt.Printf("- %s (%s cache, %s tokens): pings cost about %s an hour, a rebuild about %s, so warming pays off if you come back within about %s.",
+			clip(title, 44), r.TTL, kTok(r.Context), usd(r.HourlyPingCost), usd(r.RebuildUSD), roughDur(r.BreakEven))
+		if r.TTL == "5m" && r.BreakEven1h > r.BreakEven {
+			fmt.Printf(" With a 1h cache (CLAUDE_CODE_PROMPT_CACHE_TTL=1h) that would be about %s.", roughDur(r.BreakEven1h))
+		}
+		fmt.Println()
+	}
 	if t.Misses > 0 {
 		fmt.Printf("%d ping(s) missed the cache or failed; their cost is included.\n", t.Misses)
 	}
@@ -546,6 +570,27 @@ func runCost(args []string) error {
 }
 
 func usd(v float64) string { return fmt.Sprintf("$%.2f", v) }
+
+func kTok(n int) string {
+	if n >= 1000 {
+		return fmt.Sprintf("%dk", (n+500)/1000)
+	}
+	return fmt.Sprintf("%d", n)
+}
+
+// roughDur formats a duration like "2h", "45m" or "1.6 days".
+func roughDur(d time.Duration) string {
+	switch {
+	case d >= 48*time.Hour:
+		return fmt.Sprintf("%.1f days", d.Hours()/24)
+	case d >= 2*time.Hour:
+		return fmt.Sprintf("%.0fh", d.Hours())
+	case d >= time.Hour:
+		return fmt.Sprintf("%dh%02dm", int(d.Hours()), int(d.Minutes())%60)
+	default:
+		return fmt.Sprintf("%dm", int(d.Minutes()))
+	}
+}
 
 func perPing(cost float64, n int) string {
 	if n == 0 {
