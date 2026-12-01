@@ -32,14 +32,15 @@ func TestDecide(t *testing.T) {
 		action string
 	}{
 		{"fresh cache waits", entry, session(monitor.Idle, now.Add(-10*time.Minute), "1h"), "wait"},
-		{"inside lead time pings", entry, session(monitor.Completed, now.Add(-50*time.Minute), "1h"), "ping"},
+		{"11s before expiry waits", entry, session(monitor.Completed, now.Add(-time.Hour+11*time.Second), "1h"), "wait"},
+		{"10s before expiry pings", entry, session(monitor.Completed, now.Add(-time.Hour+10*time.Second), "1h"), "ping"},
 		{"expired stops", entry, session(monitor.Idle, now.Add(-61*time.Minute), "1h"), "stop"},
 		{"working skips", entry, session(monitor.Working, now.Add(-50*time.Minute), "1h"), "skip"},
-		{"5m ttl pings near expiry", entry, session(monitor.Idle, now.Add(-4*time.Minute), "5m"), "ping"},
-		{"5m ttl waits early", entry, session(monitor.Idle, now.Add(-2*time.Minute), "5m"), "wait"},
+		{"5m ttl pings near expiry", entry, session(monitor.Idle, now.Add(-5*time.Minute+5*time.Second), "5m"), "ping"},
+		{"5m ttl waits early", entry, session(monitor.Idle, now.Add(-4*time.Minute), "5m"), "wait"},
 		{"past max warm time stops", Entry{Since: now.Add(-5 * time.Hour), Until: now.Add(-time.Minute)}, session(monitor.Idle, now.Add(-10*time.Minute), "1h"), "stop"},
 		{"missing session stops", entry, nil, "stop"},
-		{"recent ping extends expiry", Entry{Since: entry.Since, Until: entry.Until, LastPing: now.Add(-20 * time.Minute), LastPingTTL: "1h"},
+		{"recent ping extends expiry", Entry{Since: entry.Since, Until: entry.Until, LastPing: now.Add(-50 * time.Minute), LastPingTTL: "1h"},
 			session(monitor.Idle, now.Add(-70*time.Minute), "1h"), "wait"},
 	}
 	for _, c := range cases {
@@ -81,7 +82,7 @@ func writeSession(t *testing.T, projects, id string, at time.Time) string {
 func TestTickPingsAndRecords(t *testing.T) {
 	t.Setenv("EMBER_HOME", t.TempDir())
 	projects := t.TempDir()
-	path := writeSession(t, projects, "sess-0001", time.Now().Add(-50*time.Minute))
+	path := writeSession(t, projects, "sess-0001", time.Now().Add(-time.Hour+5*time.Second))
 	// A fork transcript that the warmer must delete.
 	fork := filepath.Join(filepath.Dir(path), "fork-0001.jsonl")
 	os.WriteFile(fork, []byte("{}\n"), 0o600)
@@ -127,7 +128,7 @@ func TestTickPingsAndRecords(t *testing.T) {
 func TestTickStopsOnMiss(t *testing.T) {
 	t.Setenv("EMBER_HOME", t.TempDir())
 	projects := t.TempDir()
-	writeSession(t, projects, "sess-0002", time.Now().Add(-50*time.Minute))
+	writeSession(t, projects, "sess-0002", time.Now().Add(-time.Hour+5*time.Second))
 	store := &Store{}
 	store.Enable("sess-0002", time.Hour)
 	w := &Warmer{Store: store, Monitor: monitor.New(monitor.Options{ProjectsDir: projects}),
@@ -144,7 +145,7 @@ func TestTickStopsOnMiss(t *testing.T) {
 func TestTickStopsAfterRepeatedFailures(t *testing.T) {
 	t.Setenv("EMBER_HOME", t.TempDir())
 	projects := t.TempDir()
-	writeSession(t, projects, "sess-0003", time.Now().Add(-50*time.Minute))
+	writeSession(t, projects, "sess-0003", time.Now().Add(-time.Hour+5*time.Second))
 	store := &Store{}
 	store.Enable("sess-0003", time.Hour)
 	w := &Warmer{Store: store, Monitor: monitor.New(monitor.Options{ProjectsDir: projects}), MaxFailures: 2,
@@ -182,7 +183,7 @@ func TestConfigDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if time.Duration(c.MaxWarm) != 90*time.Minute || time.Duration(c.LeadHour) != 15*time.Minute || c.MinReadShare != 0.9 {
+	if time.Duration(c.MaxWarm) != 90*time.Minute || time.Duration(c.Lead) != 10*time.Second || c.MinReadShare != 0.9 {
 		t.Errorf("config = %+v", c)
 	}
 }
@@ -191,17 +192,17 @@ func TestPlan(t *testing.T) {
 	cfg := DefaultConfig()
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	e := Entry{Since: now, Until: now.Add(4 * time.Hour)}
-	// Last request 10 minutes ago on a 1h TTL: next ping in 35m, then every 45m.
+	// Last request 10 minutes ago on a 1h TTL: next ping 10s before 12:50, then every 59m50s.
 	p := Plan(cfg, e, session(monitor.Idle, now.Add(-10*time.Minute), "1h"), now)
-	if p.Action != "wait" || !p.PingAt.Equal(now.Add(35*time.Minute)) || p.Interval != 45*time.Minute {
+	if p.Action != "wait" || !p.PingAt.Equal(now.Add(50*time.Minute-10*time.Second)) || p.Interval != time.Hour-10*time.Second {
 		t.Fatalf("plan = %+v", p)
 	}
-	// 12:35, 13:20, 14:05, 14:50, 15:35 → 5 pings before 16:00.
-	if p.Remaining != 5 {
-		t.Errorf("remaining = %d, want 5", p.Remaining)
+	// 12:49:50, 13:49:40, 14:49:30, 15:49:20 → 4 pings before 16:00.
+	if p.Remaining != 4 {
+		t.Errorf("remaining = %d, want 4", p.Remaining)
 	}
 	p = Plan(cfg, e, session(monitor.Idle, now.Add(-1*time.Minute), "5m"), now)
-	if p.Interval != 5*time.Minute-75*time.Second {
-		t.Errorf("5m interval = %v", p.Interval)
+	if p.Interval != 5*time.Minute-10*time.Second || !p.PingAt.Equal(now.Add(4*time.Minute-10*time.Second)) {
+		t.Errorf("5m plan = %+v", p)
 	}
 }

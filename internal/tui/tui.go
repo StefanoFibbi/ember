@@ -17,7 +17,7 @@ import (
 	"github.com/StefanoFibbi/ember/internal/warm"
 )
 
-const refreshEvery = 2 * time.Second
+const refreshEvery = time.Second
 
 type view int
 
@@ -360,8 +360,8 @@ func (m Model) listView() string {
 	if w <= 0 {
 		w = 100
 	}
-	titleW := max(20, w-85)
-	header := fmt.Sprintf("  %-16s %-*s %-16s %6s  %-14s %-10s %s", "STATE", titleW, "SESSION", "PROJECT", "ACTIVE", "CACHE", "WARM", "AGENTS")
+	titleW := max(16, w-96)
+	header := fmt.Sprintf("  %-16s %-*s %-12s %6s  %-4s %-11s %-13s %-10s %s", "STATE", titleW, "SESSION", "PROJECT", "ACTIVE", "TTL", "EXPIRES IN", "KEPT WARM", "NEXT PING", "AGENTS")
 	b.WriteString(dim.Render(header) + "\n")
 
 	rows := max(1, m.height-8)
@@ -385,9 +385,11 @@ func (m Model) listView() string {
 				agents += fmt.Sprintf(" (%d running)", running)
 			}
 		}
-		line := fmt.Sprintf("%-16s %-*s %-16s %6s  %-14s %-10s %s",
-			state, titleW, clip(s.Title, titleW), clip(projectName(s.Project), 16),
-			monitor.Ago(now, s.LastActive()), m.cacheShort(s, now), m.warmShort(s, now), agents)
+		ttl, expires := m.cacheCols(s, now)
+		kept, next := m.warmCols(s, now)
+		line := fmt.Sprintf("%-16s %-*s %-12s %6s  %-4s %-11s %-13s %-10s %s",
+			state, titleW, clip(s.Title, titleW), clip(projectName(s.Project), 12),
+			monitor.Ago(now, s.LastActive()), ttl, expires, kept, next, agents)
 		if i == m.cursor {
 			b.WriteString(selected.Render("> " + line))
 		} else {
@@ -430,7 +432,7 @@ func (m Model) sessionDetail(s *monitor.Session) string {
 	kv("Model", c.Model)
 	kv("Active", monitor.Ago(now, s.LastActive())+" ago")
 	kv("Cache", m.cacheLong(s, now))
-	kv("Warm", m.warmLong(s, now))
+	kv("Kept warm", m.warmLong(s, now))
 	kv("Resume", "cd "+shellPath(s.Project)+" && claude --resume "+s.ID)
 
 	if c.LastPrompt != "" {
@@ -518,21 +520,22 @@ func (m Model) expiry(s *monitor.Session) (time.Time, string) {
 	return s.Conv.CacheExpiresAt(), s.Conv.CacheTTL
 }
 
-func (m Model) cacheShort(s *monitor.Session, now time.Time) string {
-	c := s.Conv
-	exp, _ := m.expiry(s)
+// cacheCols returns the TTL and "expires in" columns.
+func (m Model) cacheCols(s *monitor.Session, now time.Time) (string, string) {
+	exp, ttl := m.expiry(s)
 	if exp.IsZero() {
-		return ""
+		return "", ""
 	}
-	size := kTokens(c.LastUsage.Context())
-	if now.After(exp) {
-		return "cold " + size
+	if ttl == "" {
+		ttl = "5m"
 	}
-	return fmt.Sprintf("warm %dm %s", int(exp.Sub(now).Minutes())+1, size)
+	if !now.Before(exp) {
+		return ttl, "cold"
+	}
+	return ttl, countdown(exp.Sub(now))
 }
 
 func (m Model) cacheLong(s *monitor.Session, now time.Time) string {
-	c := s.Conv
 	exp, ttl := m.expiry(s)
 	if exp.IsZero() {
 		return "no cache recorded"
@@ -540,11 +543,11 @@ func (m Model) cacheLong(s *monitor.Session, now time.Time) string {
 	if ttl == "" {
 		ttl = "5m"
 	}
-	size := kTokens(c.LastUsage.Context())
-	if now.After(exp) {
-		return fmt.Sprintf("cold since %s (%s TTL). The next turn re-caches about %s tokens.", exp.Local().Format("15:04"), ttl, size)
+	size := kTokens(s.Conv.LastUsage.Context())
+	if !now.Before(exp) {
+		return fmt.Sprintf("%s TTL · cold since %s · the next turn re-caches about %s tokens", ttl, exp.Local().Format("15:04:05"), size)
 	}
-	return fmt.Sprintf("warm for %dm more, until %s (%s TTL, %s tokens)", int(exp.Sub(now).Minutes())+1, exp.Local().Format("15:04"), ttl, size)
+	return fmt.Sprintf("%s TTL · expires in %s (at %s) · %s tokens", ttl, countdown(exp.Sub(now)), exp.Local().Format("15:04:05"), size)
 }
 
 func kTokens(n int) string {
@@ -605,62 +608,64 @@ func (m Model) activeWarm() int {
 	return n
 }
 
-func (m Model) warmShort(s *monitor.Session, now time.Time) string {
+// warmCols returns the "kept warm" and "next ping" columns.
+func (m Model) warmCols(s *monitor.Session, now time.Time) (string, string) {
 	e, ok := m.warmList[s.ID]
 	if !ok {
-		return ""
+		return "no", ""
 	}
 	if !e.Active() {
 		if now.Sub(e.Stopped) < 24*time.Hour && e.StopReason != "turned off" {
-			return "stopped"
+			return "stopped", ""
 		}
-		return ""
+		return "no", ""
 	}
+	kept := "until " + e.Until.Local().Format("15:04")
 	if !m.warmer {
-		return "not running"
+		return kept, "not running"
 	}
 	p := warm.Plan(m.cfg, e, s, now)
 	switch p.Action {
 	case "wait":
 		if p.PingAt.After(e.Until) {
-			return "ends " + e.Until.Local().Format("15:04")
+			return kept, "none left"
 		}
-		return "next " + p.PingAt.Local().Format("15:04")
+		return kept, countdown(p.PingAt.Sub(now))
 	case "ping":
-		return "ping due"
+		return kept, "now"
 	case "skip":
-		return "on (busy)"
+		return kept, "busy"
 	default:
-		return "stopping"
+		return kept, "stopping"
 	}
 }
 
 func (m Model) warmLong(s *monitor.Session, now time.Time) string {
 	e, ok := m.warmList[s.ID]
 	if !ok {
-		return "off · press w to keep this session's cache warm while you're away"
+		return "no · press w to keep this session's cache warm while you're away"
 	}
 	stats := ""
 	if e.Pings > 0 {
 		stats = fmt.Sprintf(" · %d pings so far, $%.2f API-equivalent", e.Pings, e.CostUSD)
 	}
 	if !e.Active() {
-		return fmt.Sprintf("off since %s: %s%s", e.Stopped.Local().Format("15:04"), e.StopReason, stats)
+		return fmt.Sprintf("no, stopped at %s: %s%s", e.Stopped.Local().Format("15:04"), e.StopReason, stats)
 	}
 	pad := "\n" + strings.Repeat(" ", 10)
-	out := fmt.Sprintf("on until %s (%s left)%s", e.Until.Local().Format("15:04"), shortDur(e.Until.Sub(now)), stats)
+	out := fmt.Sprintf("yes, until %s (%s left)%s", e.Until.Local().Format("15:04"), shortDur(e.Until.Sub(now)), stats)
 	p := warm.Plan(m.cfg, e, s, now)
 	switch p.Action {
 	case "wait", "ping":
 		if p.Remaining == 0 {
 			out += pad + fmt.Sprintf("No more pings: the cache lasts until %s, past the time limit.", p.ExpiresAt.Local().Format("15:04"))
 		} else {
-			when := p.PingAt.Local().Format("15:04")
+			when := fmt.Sprintf("in %s (at %s)", countdown(p.PingAt.Sub(now)), p.PingAt.Local().Format("15:04:05"))
 			if p.Action == "ping" {
 				when = "now"
 			}
-			out += pad + fmt.Sprintf("Next ping %s, then every ~%s while idle (about %d more before %s).",
-				when, shortDur(p.Interval), p.Remaining, e.Until.Local().Format("15:04"))
+			out += pad + fmt.Sprintf("Next ping %s, %s before the cache expires, then every %s while idle (about %d more before %s).",
+				when, countdown(time.Duration(m.cfg.Lead)), exactDur(p.Interval), p.Remaining, e.Until.Local().Format("15:04"))
 		}
 	case "skip":
 		out += pad + "Claude is working, so its own requests keep the cache warm. Pings resume when it stops."
@@ -687,4 +692,40 @@ func shortDur(d time.Duration) string {
 		return fmt.Sprintf("%dh%02dm", h, mnt)
 	}
 	return fmt.Sprintf("%dm", mnt)
+}
+
+// countdown formats a duration as "1h02m", "41m" or "4m12s".
+func countdown(d time.Duration) string {
+	if d < 0 {
+		d = 0
+	}
+	d = d.Round(time.Second)
+	h, mnt, sec := int(d.Hours()), int(d.Minutes())%60, int(d.Seconds())%60
+	switch {
+	case h > 0:
+		return fmt.Sprintf("%dh%02dm", h, mnt)
+	case mnt >= 10:
+		return fmt.Sprintf("%dm", mnt)
+	case mnt > 0:
+		return fmt.Sprintf("%dm%02ds", mnt, sec)
+	default:
+		return fmt.Sprintf("%ds", sec)
+	}
+}
+
+// exactDur formats a duration without dropping seconds, like "59m50s".
+func exactDur(d time.Duration) string {
+	d = d.Round(time.Second)
+	h, mnt, sec := int(d.Hours()), int(d.Minutes())%60, int(d.Seconds())%60
+	out := ""
+	if h > 0 {
+		out += fmt.Sprintf("%dh", h)
+	}
+	if mnt > 0 {
+		out += fmt.Sprintf("%dm", mnt)
+	}
+	if sec > 0 || out == "" {
+		out += fmt.Sprintf("%ds", sec)
+	}
+	return out
 }

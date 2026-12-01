@@ -32,6 +32,11 @@ type Usage struct {
 	CacheRead     int `json:"cache_read_input_tokens"`
 	CacheCreation int `json:"cache_creation_input_tokens"`
 	Output        int `json:"output_tokens"`
+	// CacheWrites splits CacheCreation by TTL.
+	CacheWrites struct {
+		FiveMin int `json:"ephemeral_5m_input_tokens"`
+		OneHour int `json:"ephemeral_1h_input_tokens"`
+	} `json:"cache_creation"`
 }
 
 // Context is the number of input tokens the request carried, which is what
@@ -70,9 +75,14 @@ type Conversation struct {
 	// Cache state of the most recent API request.
 	LastRequestStart time.Time // best estimate of when the last request was sent
 	LastUsage        Usage
-	CacheTTL         string // "5m" or "1h" as requested by Claude Code, if recorded
-	Requests         int
-	TotalUsage       Usage
+	// CacheTTL is the cache lifetime of the conversation: "5m" or "1h". It
+	// comes from the TTL of the tokens the API actually wrote (any 5-minute
+	// writes make it "5m", the safe choice), falling back to the TTL Claude
+	// Code requested when no write has been seen yet.
+	CacheTTL     string
+	RequestedTTL string
+	Requests     int
+	TotalUsage   Usage
 }
 
 // CacheExpiresAt estimates when the cached prefix of the last request
@@ -154,6 +164,7 @@ func Parse(r io.Reader) (*Conversation, error) {
 	seenMsg := map[string]bool{}    // assistant message ids already counted for usage
 	lastKind := ""                  // "user_prompt", "tool_result", "assistant"
 	lastStop := ""
+	observedTTL := ""
 
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 1<<20), 64<<20)
@@ -262,12 +273,18 @@ func Parse(r io.Reader) (*Conversation, error) {
 			lastStop = msg.StopReason
 		}
 		if rec.PromptCache != "" {
-			c.CacheTTL = rec.PromptCache
+			c.RequestedTTL = rec.PromptCache
 		}
 		if msg.Usage != nil && msg.ID != "" && !seenMsg[msg.ID] {
 			seenMsg[msg.ID] = true
 			c.Requests++
 			c.LastUsage = *msg.Usage
+			switch w := msg.Usage.CacheWrites; {
+			case w.FiveMin > 0:
+				observedTTL = "5m"
+			case w.OneHour > 0:
+				observedTTL = "1h"
+			}
 			c.TotalUsage.Input += msg.Usage.Input
 			c.TotalUsage.CacheRead += msg.Usage.CacheRead
 			c.TotalUsage.CacheCreation += msg.Usage.CacheCreation
@@ -299,6 +316,10 @@ func Parse(r io.Reader) (*Conversation, error) {
 		return c, err
 	}
 
+	c.CacheTTL = observedTTL
+	if c.CacheTTL == "" {
+		c.CacheTTL = c.RequestedTTL
+	}
 	for _, t := range c.Tools {
 		if !t.Done {
 			c.Pending = append(c.Pending, t)

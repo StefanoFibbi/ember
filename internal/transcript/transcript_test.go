@@ -1,0 +1,44 @@
+package transcript
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestTTLFromCacheWrites(t *testing.T) {
+	line := func(id, ttl string, w5, w1 int) string {
+		return `{"type":"assistant","uuid":"` + id + `","timestamp":"2026-12-01T10:00:00Z","promptCacheRequested":"` + ttl + `","message":{"id":"` + id + `","role":"assistant","stop_reason":"end_turn","usage":{"input_tokens":1,"cache_read_input_tokens":100,"cache_creation_input_tokens":` + itoa(w5+w1) + `,"cache_creation":{"ephemeral_5m_input_tokens":` + itoa(w5) + `,"ephemeral_1h_input_tokens":` + itoa(w1) + `}},"content":[{"type":"text","text":"x"}]}}`
+	}
+	user := `{"type":"user","uuid":"u","timestamp":"2026-12-01T09:59:00Z","message":{"role":"user","content":"hi"}}`
+	cases := []struct {
+		name, body, want string
+	}{
+		{"requested only", user + "\n" + line("a", "1h", 0, 0), "1h"},
+		{"1h writes", user + "\n" + line("a", "1h", 0, 500), "1h"},
+		// Over the plan limit Claude Code drops to 5m even though an earlier turn asked for 1h.
+		{"5m writes win", user + "\n" + line("a", "1h", 0, 500) + "\n" + line("b", "1h", 300, 0), "5m"},
+		{"read-only turn keeps last write's TTL", user + "\n" + line("a", "1h", 300, 0) + "\n" + line("b", "1h", 0, 0), "5m"},
+		{"nothing recorded", user, ""},
+	}
+	for _, c := range cases {
+		conv, err := Parse(strings.NewReader(c.body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if conv.CacheTTL != c.want {
+			t.Errorf("%s: TTL %q, want %q", c.name, conv.CacheTTL, c.want)
+		}
+	}
+}
+
+func itoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	s := ""
+	for n > 0 {
+		s = string(rune('0'+n%10)) + s
+		n /= 10
+	}
+	return s
+}

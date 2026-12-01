@@ -58,12 +58,23 @@ func (w *Warmer) Run(ctx context.Context, every time.Duration) error {
 	if hb, ok := ReadHeartbeat(); ok && hb.PID != os.Getpid() && time.Since(hb.At) < 90*time.Second && processAlive(hb.PID) {
 		return fmt.Errorf("another ember warmer is already running (pid %d)", hb.PID)
 	}
-	t := time.NewTicker(every)
-	defer t.Stop()
 	for {
-		w.Tick(ctx)
+		next := w.Tick(ctx)
+		// Wake up exactly when the next ping is due, and at least every
+		// `every` to pick up changes to the warm list.
+		wait := every
+		if !next.IsZero() {
+			if d := time.Until(next); d < wait {
+				wait = d
+			}
+		}
+		if wait < 200*time.Millisecond {
+			wait = 200 * time.Millisecond
+		}
+		t := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
+			t.Stop()
 			_ = os.Remove(heartbeatPath())
 			return nil
 		case <-t.C:
@@ -109,15 +120,11 @@ func Decide(cfg Config, e Entry, s *monitor.Session, now time.Time) Decision {
 		}
 	}
 	c := s.Conv
-	exp, ttl := expiry(c, e)
+	exp, _ := expiry(c, e)
 	if exp.IsZero() {
 		return Decision{Action: "stop", Reason: "no prompt cache recorded for this session"}
 	}
-	lead := time.Duration(cfg.LeadFiveMin)
-	if ttl == "1h" {
-		lead = time.Duration(cfg.LeadHour)
-	}
-	pingAt := exp.Add(-lead)
+	pingAt := exp.Add(-time.Duration(cfg.Lead))
 	d := Decision{ExpiresAt: exp, PingAt: pingAt}
 	if s.State == monitor.Working {
 		// Real requests keep the cache warm while Claude works.
@@ -159,8 +166,9 @@ func expiry(c *transcript.Conversation, e Entry) (time.Time, string) {
 	return exp, ttl
 }
 
-// Tick checks every warm entry once and pings the ones that are due.
-func (w *Warmer) Tick(ctx context.Context) {
+// Tick checks every warm entry once, pings the ones that are due, and
+// returns when the next ping is due (zero if none is scheduled).
+func (w *Warmer) Tick(ctx context.Context) (next time.Time) {
 	if w.failures == nil {
 		w.failures = map[string]int{}
 	}
@@ -175,7 +183,7 @@ func (w *Warmer) Tick(ctx context.Context) {
 	entries, err := w.Store.Load()
 	if err != nil {
 		w.logf("warm list: %v", err)
-		return
+		return next
 	}
 	active := 0
 	for _, e := range entries {
@@ -185,12 +193,12 @@ func (w *Warmer) Tick(ctx context.Context) {
 	}
 	w.heartbeat(active)
 	if active == 0 {
-		return
+		return next
 	}
 	sessions, err := w.Monitor.Scan()
 	if err != nil {
 		w.logf("scan: %v", err)
-		return
+		return next
 	}
 	byID := map[string]*monitor.Session{}
 	for _, s := range sessions {
@@ -209,11 +217,16 @@ func (w *Warmer) Tick(ctx context.Context) {
 			w.stop(id, d.Reason)
 		case "ping":
 			if ctx.Err() != nil {
-				return
+				return next
 			}
 			w.ping(ctx, cfg, id, s, maxFail)
+		case "wait":
+			if next.IsZero() || d.PingAt.Before(next) {
+				next = d.PingAt
+			}
 		}
 	}
+	return next
 }
 
 func (w *Warmer) ping(ctx context.Context, cfg Config, id string, s *monitor.Session, maxFail int) {
@@ -299,11 +312,7 @@ func Plan(cfg Config, e Entry, s *monitor.Session, now time.Time) Schedule {
 	}
 	_, ttl := expiry(s.Conv, e)
 	sc.TTL = ttl
-	lead := time.Duration(cfg.LeadFiveMin)
-	if ttl == "1h" {
-		lead = time.Duration(cfg.LeadHour)
-	}
-	sc.Interval = transcript.TTLDuration(ttl) - lead
+	sc.Interval = transcript.TTLDuration(ttl) - time.Duration(cfg.Lead)
 	if sc.PingAt.IsZero() || sc.Interval <= 0 {
 		return sc
 	}

@@ -17,10 +17,10 @@ import (
 type Config struct {
 	// MaxWarm is how long a session is kept warm after you turn warming on.
 	MaxWarm Duration `json:"max_warm"`
-	// LeadHour and LeadFiveMin are how long before expiry to ping, for the
-	// 1-hour and 5-minute TTLs. A ping must start before the cache expires.
-	LeadHour    Duration `json:"lead_1h"`
-	LeadFiveMin Duration `json:"lead_5m"`
+	// Lead is how long before the cache expires ember pings. The ping's API
+	// request must start before expiry, and Claude Code takes a few seconds
+	// to start, so this is a margin, not a delay.
+	Lead Duration `json:"lead"`
 	// MinReadShare is the share of input tokens a ping must read from the
 	// cache. Below it, the ping missed (and paid for a rebuild), so the
 	// session stops being warmed.
@@ -35,8 +35,7 @@ type Config struct {
 func DefaultConfig() Config {
 	return Config{
 		MaxWarm:      Duration(4 * time.Hour),
-		LeadHour:     Duration(15 * time.Minute),
-		LeadFiveMin:  Duration(75 * time.Second),
+		Lead:         Duration(10 * time.Second),
 		MinReadShare: 0.9,
 		StopOnExit:   false,
 	}
@@ -61,11 +60,8 @@ func LoadConfig() (Config, error) {
 	if c.MaxWarm <= 0 {
 		c.MaxWarm = d.MaxWarm
 	}
-	if c.LeadHour <= 0 {
-		c.LeadHour = d.LeadHour
-	}
-	if c.LeadFiveMin <= 0 {
-		c.LeadFiveMin = d.LeadFiveMin
+	if c.Lead <= 0 {
+		c.Lead = d.Lead
 	}
 	if c.MinReadShare <= 0 || c.MinReadShare > 1 {
 		c.MinReadShare = d.MinReadShare

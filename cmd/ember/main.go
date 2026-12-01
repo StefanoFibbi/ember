@@ -362,7 +362,7 @@ func runConfig() error {
 	fmt.Println(string(raw))
 	fmt.Printf("\nEdit %s to change these. Durations look like \"4h\" or \"90s\".\n", filepath.Join(events.Dir(), "config.json"))
 	fmt.Println("max_warm: how long a session stays warm after you turn warming on.")
-	fmt.Println("lead_1h / lead_5m: how long before the cache expires ember pings, for each TTL.")
+	fmt.Println("lead: how long before the cache expires ember pings (default 10s). Claude Code needs a few seconds to start, so a lead that's too short makes pings miss.")
 	fmt.Println("min_read_share: a ping that reads less than this share from the cache stops warming.")
 	fmt.Println("stop_on_exit: stop warming when the Claude Code process for the session exits.")
 	if !hooks.IdleCompactionOff(hooks.SettingsPath()) {

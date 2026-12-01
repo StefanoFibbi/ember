@@ -58,12 +58,23 @@ claude -p --resume <session> --fork-session --max-turns 1 "Reply with only the w
 
 on a throwaway copy of the session. That request reads the whole cached conversation, which restarts the cache timer, and costs a cache read plus a few output tokens: about $0.015 for a 75k-token session on Opus 5.5, against about $0.60 to rebuild it. Your conversation itself is never written to, and ember deletes the copy right after.
 
-Pressing `w` asks how long to keep the session warm: 1h, 2h, 4h, 8h or 24h (Enter picks `max_warm`, default 4h). The WARM column then shows the next ping time, and the details view shows the whole schedule. On a 1-hour cache that's one ping about 45 minutes after your last activity, then one every ~45 minutes. On a 5-minute cache it's one every ~4 minutes.
+Pressing `w` asks how long to keep the session warm: 1h, 2h, 4h, 8h or 24h (Enter picks `max_warm`, default 4h).
+
+The list shows, for every session:
+
+| Column | Meaning |
+| --- | --- |
+| TTL | The session's cache lifetime, taken from the cache writes Claude Code actually made (`5m` if any write used 5 minutes, otherwise `1h`) |
+| EXPIRES IN | Time until the cache goes cold, counting ember's own pings |
+| KEPT WARM | Whether ember keeps it warm, and until when |
+| NEXT PING | Time until ember's next ping |
+
+Ember pings `lead` (default 10 seconds) before the cache would expire, then again one TTL minus 10 seconds later: every 59m50s on a 1-hour cache, every 4m50s on a 5-minute cache. The warmer sleeps until exactly that moment rather than polling.
 
 Warming stops on its own when:
 
 - the max warm time runs out (`max_warm`, default 4h),
-- a ping reads less than 90% from the cache (`min_read_share`), because a miss costs as much as a rebuild,
+- a ping reads less than 90% from the cache (`min_read_share`), because a miss costs as much as a rebuild. With a 10-second lead this can happen if Claude Code is slow to start; raise `lead` in the config if it does,
 - the cache expired before ember could ping (for example the warmer wasn't running),
 - three pings in a row fail, or the conversation is cleared with `/clear`,
 - the Claude Code process exits, if you set `stop_on_exit`.
