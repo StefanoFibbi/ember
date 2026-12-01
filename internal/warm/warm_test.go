@@ -186,3 +186,22 @@ func TestConfigDefaults(t *testing.T) {
 		t.Errorf("config = %+v", c)
 	}
 }
+
+func TestPlan(t *testing.T) {
+	cfg := DefaultConfig()
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	e := Entry{Since: now, Until: now.Add(4 * time.Hour)}
+	// Last request 10 minutes ago on a 1h TTL: next ping in 35m, then every 45m.
+	p := Plan(cfg, e, session(monitor.Idle, now.Add(-10*time.Minute), "1h"), now)
+	if p.Action != "wait" || !p.PingAt.Equal(now.Add(35*time.Minute)) || p.Interval != 45*time.Minute {
+		t.Fatalf("plan = %+v", p)
+	}
+	// 12:35, 13:20, 14:05, 14:50, 15:35 → 5 pings before 16:00.
+	if p.Remaining != 5 {
+		t.Errorf("remaining = %d, want 5", p.Remaining)
+	}
+	p = Plan(cfg, e, session(monitor.Idle, now.Add(-1*time.Minute), "5m"), now)
+	if p.Interval != 5*time.Minute-75*time.Second {
+		t.Errorf("5m interval = %v", p.Interval)
+	}
+}

@@ -282,3 +282,40 @@ func appendPingLog(r PingResult) {
 	defer f.Close()
 	_, _ = f.Write(append(line, '\n'))
 }
+
+// Schedule describes when a warmed session will be pinged.
+type Schedule struct {
+	Decision
+	TTL       string
+	Interval  time.Duration // time between pings once idle
+	Remaining int           // pings left before the time limit, including the next one
+}
+
+// Plan returns the ping schedule for a warm entry, for display.
+func Plan(cfg Config, e Entry, s *monitor.Session, now time.Time) Schedule {
+	sc := Schedule{Decision: Decide(cfg, e, s, now)}
+	if s == nil {
+		return sc
+	}
+	_, ttl := expiry(s.Conv, e)
+	sc.TTL = ttl
+	lead := time.Duration(cfg.LeadFiveMin)
+	if ttl == "1h" {
+		lead = time.Duration(cfg.LeadHour)
+	}
+	sc.Interval = transcript.TTLDuration(ttl) - lead
+	if sc.PingAt.IsZero() || sc.Interval <= 0 {
+		return sc
+	}
+	next := sc.PingAt
+	if next.Before(now) {
+		next = now
+	}
+	if !next.After(e.Until) {
+		sc.Remaining = 1 + int(e.Until.Sub(next)/sc.Interval)
+	}
+	return sc
+}
+
+// Durations offered when you turn warming on.
+var Durations = []time.Duration{time.Hour, 2 * time.Hour, 4 * time.Hour, 8 * time.Hour, 24 * time.Hour}

@@ -36,6 +36,8 @@ type Model struct {
 	warmList map[string]warm.Entry
 	warmer   bool // background warmer is running
 	flash    string
+	picking  string // session id while choosing how long to keep it warm
+	cfg      warm.Config
 	sessions []*monitor.Session
 	err      error
 	cursor   int
@@ -88,6 +90,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case scanMsg:
 		m.sessions, m.err, m.lastScan = msg.sessions, msg.err, time.Now()
 		m.warmList, m.warmer = msg.warm, msg.warmer
+		m.cfg, _ = warm.LoadConfig()
 		if m.cursor >= len(m.sessions) {
 			m.cursor = max(0, len(m.sessions)-1)
 		}
@@ -105,6 +108,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if m.picking != "" {
+		return m.pickKey(k)
+	}
 	switch k.String() {
 	case "ctrl+c", "q":
 		return m, tea.Quit
@@ -118,8 +124,13 @@ func (m Model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 			s = m.session()
 		}
 		if s != nil {
-			m.toggleWarm(s)
-			return m, m.scan()
+			if e, ok := m.warmList[s.ID]; ok && e.Active() {
+				_ = m.store.Disable(s.ID)
+				m.flash = "Stopped warming " + clip(s.Title, 40)
+				return m, m.scan()
+			}
+			m.picking, m.flash = s.ID, ""
+			m.refreshDetail(false)
 		}
 	}
 	switch m.view {
@@ -183,18 +194,50 @@ func (m Model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m *Model) toggleWarm(s *monitor.Session) {
-	if e, ok := m.warmList[s.ID]; ok && e.Active() {
-		_ = m.store.Disable(s.ID)
-		m.flash = "Stopped warming " + clip(s.Title, 40)
-		return
+// pickKey handles the duration picker shown after pressing w.
+func (m Model) pickKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
+	id := m.picking
+	var d time.Duration
+	switch key := k.String(); key {
+	case "esc", "w", "q":
+		m.picking = ""
+		m.refreshDetail(false)
+		return m, nil
+	case "enter":
+		d = time.Duration(m.cfg.MaxWarm)
+	default:
+		if len(key) == 1 && key[0] >= '1' && int(key[0]-'1') < len(warm.Durations) {
+			d = warm.Durations[key[0]-'1']
+		} else {
+			return m, nil
+		}
 	}
-	cfg, _ := warm.LoadConfig()
-	if err := m.store.Enable(s.ID, time.Duration(cfg.MaxWarm)); err != nil {
+	m.picking = ""
+	title := id
+	for _, s := range m.sessions {
+		if s.ID == id {
+			title = s.Title
+		}
+	}
+	if err := m.store.Enable(id, d); err != nil {
 		m.flash = "Couldn't turn on warming: " + err.Error()
-		return
+	} else {
+		m.flash = fmt.Sprintf("Keeping %s warm until %s", clip(title, 40), time.Now().Add(d).Format("15:04"))
 	}
-	m.flash = fmt.Sprintf("Keeping %s warm for up to %s", clip(s.Title, 40), shortDur(time.Duration(cfg.MaxWarm)))
+	return m, m.scan()
+}
+
+func (m Model) pickerLine() string {
+	var opts []string
+	def := time.Duration(m.cfg.MaxWarm)
+	for i, d := range warm.Durations {
+		o := fmt.Sprintf("%d %s", i+1, shortDur(d))
+		if d == def {
+			o += " (enter)"
+		}
+		opts = append(opts, o)
+	}
+	return heading.Render("Keep warm for how long? ") + strings.Join(opts, " · ") + dim.Render(" · esc cancel")
 }
 
 func (m *Model) current() *monitor.Session {
@@ -277,6 +320,9 @@ func (m Model) View() string {
 		if m.view == agentView {
 			help = "pgup/pgdn scroll · esc back · q quit"
 		}
+		if m.picking != "" {
+			help = m.pickerLine()
+		}
 		return m.vp.View() + "\n" + dim.Render(help)
 	}
 	return m.listView()
@@ -358,7 +404,11 @@ func (m Model) listView() string {
 	if m.flash != "" {
 		b.WriteString("\n" + heading.Render(m.flash))
 	}
-	b.WriteString("\n" + dim.Render("↑/↓ move · enter details · w keep warm on/off · r refresh · q quit"))
+	if m.picking != "" {
+		b.WriteString("\n" + m.pickerLine())
+	} else {
+		b.WriteString("\n" + dim.Render("↑/↓ move · enter details · w keep warm on/off · r refresh · q quit"))
+	}
 	return b.String()
 }
 
@@ -566,13 +616,29 @@ func (m Model) warmShort(s *monitor.Session, now time.Time) string {
 		}
 		return ""
 	}
-	return "on " + shortDur(e.Until.Sub(now))
+	if !m.warmer {
+		return "not running"
+	}
+	p := warm.Plan(m.cfg, e, s, now)
+	switch p.Action {
+	case "wait":
+		if p.PingAt.After(e.Until) {
+			return "ends " + e.Until.Local().Format("15:04")
+		}
+		return "next " + p.PingAt.Local().Format("15:04")
+	case "ping":
+		return "ping due"
+	case "skip":
+		return "on (busy)"
+	default:
+		return "stopping"
+	}
 }
 
 func (m Model) warmLong(s *monitor.Session, now time.Time) string {
 	e, ok := m.warmList[s.ID]
 	if !ok {
-		return "off (press w to keep this session's cache warm)"
+		return "off · press w to keep this session's cache warm while you're away"
 	}
 	stats := ""
 	if e.Pings > 0 {
@@ -581,12 +647,29 @@ func (m Model) warmLong(s *monitor.Session, now time.Time) string {
 	if !e.Active() {
 		return fmt.Sprintf("off since %s: %s%s", e.Stopped.Local().Format("15:04"), e.StopReason, stats)
 	}
+	pad := "\n" + strings.Repeat(" ", 10)
 	out := fmt.Sprintf("on until %s (%s left)%s", e.Until.Local().Format("15:04"), shortDur(e.Until.Sub(now)), stats)
+	p := warm.Plan(m.cfg, e, s, now)
+	switch p.Action {
+	case "wait", "ping":
+		if p.Remaining == 0 {
+			out += pad + fmt.Sprintf("No more pings: the cache lasts until %s, past the time limit.", p.ExpiresAt.Local().Format("15:04"))
+		} else {
+			when := p.PingAt.Local().Format("15:04")
+			if p.Action == "ping" {
+				when = "now"
+			}
+			out += pad + fmt.Sprintf("Next ping %s, then every ~%s while idle (about %d more before %s).",
+				when, shortDur(p.Interval), p.Remaining, e.Until.Local().Format("15:04"))
+		}
+	case "skip":
+		out += pad + "Claude is working, so its own requests keep the cache warm. Pings resume when it stops."
+	}
 	if !m.warmer {
-		out += warnSt.Render(" · the warmer isn't running")
+		out += pad + warnSt.Render("The warmer isn't running: start it with `ember service install`.")
 	}
 	if !m.idleOff && s.Conv.CacheTTL == "1h" && s.Conv.LastUsage.Context() >= 100_000 {
-		out += "\n" + strings.Repeat(" ", 10) + dim.Render("Claude Code may compact this conversation after about an hour idle. Set \"idleCompaction\": false to keep its full history.")
+		out += pad + dim.Render("Claude Code may compact this conversation after about an hour idle. Set \"idleCompaction\": false to keep its full history.")
 	}
 	return out
 }
@@ -597,6 +680,9 @@ func shortDur(d time.Duration) string {
 	}
 	h := int(d.Hours())
 	mnt := int(d.Minutes()) % 60
+	if h > 0 && mnt == 0 {
+		return fmt.Sprintf("%dh", h)
+	}
 	if h > 0 {
 		return fmt.Sprintf("%dh%02dm", h, mnt)
 	}
