@@ -319,7 +319,7 @@ func emberRule(w int, dark bool, t float64) string {
 		if boost := 1 - math.Abs(fx-pulse)/8; boost > 0 {
 			c = mix(c, hotWhite, 0.85*boost*boost)
 		}
-		b.WriteString(styleFor(c.String(), "").Render("━"))
+		b.WriteString(styleFor(c.String(), "").Render("▔"))
 	}
 	return b.String()
 }

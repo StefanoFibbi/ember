@@ -12,7 +12,10 @@ import (
 // The header sits at the top of every screen: the animated logo, then a
 // short status, then the keys for the current screen in columns.
 
-const headerRows = 4
+// headerRows is the header's height in lines: a blank line, three lines of
+// logo, status and keys, and another blank line, so they sit centred above
+// the rule.
+const headerRows = 5
 
 var (
 	hintKey   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.AdaptiveColor{Light: "130", Dark: "214"})
@@ -97,7 +100,7 @@ func (m Model) statusBlock(compact bool) []string {
 // hintGrid lays the hints out in columns of three rows, on the same lines
 // as the status (the header's first line stays empty).
 func hintGrid(hints []hint) []string {
-	const per, top = headerRows - 1, 1
+	const per, top = 3, 1
 	rows := make([]string, headerRows)
 	for c := 0; c*per < len(hints); c++ {
 		col := hints[c*per : min(len(hints), (c+1)*per)]
