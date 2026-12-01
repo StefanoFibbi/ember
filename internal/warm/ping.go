@@ -30,8 +30,8 @@ type PingResult struct {
 	// ReportedCostUSD is what Claude Code reported, before ember took out
 	// the session's restored cost.
 	ReportedCostUSD float64 `json:"reported_cost_usd,omitempty"`
-	TTL        string    `json:"ttl"` // TTL of the cache entries the ping refreshed or wrote
-	Error      string    `json:"error,omitempty"`
+	TTL             string  `json:"ttl"` // TTL of the cache entries the ping refreshed or wrote
+	Error           string  `json:"error,omitempty"`
 }
 
 // ReadShare is the share of input tokens read from the cache.
