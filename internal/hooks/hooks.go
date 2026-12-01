@@ -81,20 +81,39 @@ func Installed(path string) bool {
 }
 
 func rewrite(path string, edit func(map[string]any)) (string, error) {
+	return rewriteSettings(path, func(settings map[string]any) {
+		hooks, _ := settings["hooks"].(map[string]any)
+		if hooks == nil {
+			hooks = map[string]any{}
+		}
+		edit(hooks)
+		if len(hooks) == 0 {
+			delete(settings, "hooks")
+		} else {
+			settings["hooks"] = hooks
+		}
+	})
+}
+
+// SetIdleCompaction turns Claude Code's idle compaction off (adds
+// "idleCompaction": false) or back to its default (removes the key). It
+// backs up the settings file first, like Install.
+func SetIdleCompaction(path string, off bool) (backup string, err error) {
+	return rewriteSettings(path, func(settings map[string]any) {
+		if off {
+			settings["idleCompaction"] = false
+		} else {
+			delete(settings, "idleCompaction")
+		}
+	})
+}
+
+func rewriteSettings(path string, edit func(map[string]any)) (string, error) {
 	settings, err := load(path)
 	if err != nil {
 		return "", err
 	}
-	hooks, _ := settings["hooks"].(map[string]any)
-	if hooks == nil {
-		hooks = map[string]any{}
-	}
-	edit(hooks)
-	if len(hooks) == 0 {
-		delete(settings, "hooks")
-	} else {
-		settings["hooks"] = hooks
-	}
+	edit(settings)
 
 	backup := ""
 	if orig, err := os.ReadFile(path); err == nil {

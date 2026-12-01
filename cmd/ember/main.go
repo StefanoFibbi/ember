@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"syscall"
 	"text/tabwriter"
 	"time"
@@ -33,6 +34,7 @@ const usage = `ember: see your Claude Code sessions, what they need from you, an
 
 Usage:
   ember                    open the session list (terminal UI; w toggles warming)
+  ember setup              open the setup screen (in ember, press s for settings)
   ember ls [--json]        print the session list
   ember warm <id> [--for 2h]  keep a session's prompt cache warm (default: max_warm from config)
   ember unwarm <id>        stop keeping a session warm
@@ -60,7 +62,9 @@ func main() {
 	var err error
 	switch cmd {
 	case "":
-		err = runTUI(args)
+		err = runTUI(args, false)
+	case "setup", "settings":
+		err = runTUI(args, true)
 	case "ls", "list":
 		err = runList(args)
 	case "install":
@@ -107,14 +111,46 @@ func monitorFlags(name string, args []string) (*monitor.Monitor, *flag.FlagSet, 
 	return monitor.New(monitor.Options{MaxAge: time.Duration(*days) * 24 * time.Hour}), fs, asJSON, nil
 }
 
-func runTUI(args []string) error {
+func runTUI(args []string, setup bool) error {
 	mon, _, _, err := monitorFlags("ember", args)
 	if err != nil {
 		return err
 	}
 	settings := hooks.SettingsPath()
 	tui.InitMarkdown()
-	p := tea.NewProgram(tui.New(mon, hooks.Installed(settings), hooks.IdleCompactionOff(settings)), tea.WithAltScreen(), tea.WithMouseCellMotion())
+	act := tui.Actions{
+		HooksInstalled:    func() bool { return hooks.Installed(settings) },
+		IdleCompactionOff: func() bool { return hooks.IdleCompactionOff(settings) },
+		SetHooks: func(on bool) error {
+			if on {
+				bin, err := emberBinary()
+				if err != nil {
+					return err
+				}
+				_, err = hooks.Install(settings, bin)
+				return err
+			}
+			_, err := hooks.Uninstall(settings)
+			return err
+		},
+		SetIdleCompaction: func(off bool) error {
+			_, err := hooks.SetIdleCompaction(settings, off)
+			return err
+		},
+		ServiceSupported: runtime.GOOS == "darwin",
+		ServiceInstalled: service.Installed,
+		SetService: func(on bool) error {
+			if on {
+				return installService()
+			}
+			return service.Uninstall()
+		},
+	}
+	model := tui.New(mon, act)
+	if cfg, _ := warm.LoadConfig(); !cfg.SetupDone || setup {
+		model = model.Setup()
+	}
+	p := tea.NewProgram(model, tea.WithAltScreen(), tea.WithMouseCellMotion())
 	// Closing the terminal window sends SIGHUP: quit cleanly so warming
 	// still stops.
 	hup := make(chan os.Signal, 1)
@@ -335,24 +371,7 @@ func runService(args []string) error {
 	}
 	switch args[0] {
 	case "install":
-		bin, err := os.Executable()
-		if err != nil {
-			return err
-		}
-		if r, err := filepath.EvalSymlinks(bin); err == nil {
-			bin = r
-		}
-		claude, err := exec.LookPath("claude")
-		if err != nil {
-			return fmt.Errorf("can't find the claude command on your PATH")
-		}
-		// Remember where claude lives: launchd starts with a minimal PATH.
-		cfg, _ := warm.LoadConfig()
-		cfg.Claude = claude
-		if err := warm.SaveConfig(cfg); err != nil {
-			return err
-		}
-		if err := service.Install(bin, filepath.Dir(claude)); err != nil {
+		if err := installService(); err != nil {
 			return err
 		}
 		fmt.Printf("The warmer now runs in the background and starts at login.\nLog: %s\nStop it with `ember service uninstall`.\n", service.LogPath())
@@ -385,7 +404,7 @@ func runConfig() error {
 	}
 	raw, _ := json.MarshalIndent(cfg, "", "  ")
 	fmt.Println(string(raw))
-	fmt.Printf("\nEdit %s to change these. Durations look like \"4h\" or \"90s\".\n", filepath.Join(events.Dir(), "config.json"))
+	fmt.Printf("\nChange these in ember (press s), or edit %s. Durations look like \"4h\" or \"90s\".\n", filepath.Join(events.Dir(), "config.json"))
 	fmt.Println("max_warm: how long a session stays warm after you turn warming on.")
 	fmt.Println("lead: how long before the cache expires ember pings (default 10s). Claude Code needs a few seconds to start, so a lead that's too short makes pings miss.")
 	fmt.Println("min_read_share: a ping that reads less than this share from the cache stops warming.")
@@ -488,4 +507,35 @@ func signedUSD(v float64) string {
 		return fmt.Sprintf("-$%.2f", -v)
 	}
 	return fmt.Sprintf("+$%.2f", v)
+}
+
+// emberBinary is the path of the running ember binary, symlinks resolved.
+func emberBinary() (string, error) {
+	bin, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	if r, err := filepath.EvalSymlinks(bin); err == nil {
+		bin = r
+	}
+	return bin, nil
+}
+
+// installService installs and starts the background warmer.
+func installService() error {
+	bin, err := emberBinary()
+	if err != nil {
+		return err
+	}
+	claude, err := exec.LookPath("claude")
+	if err != nil {
+		return fmt.Errorf("can't find the claude command on your PATH")
+	}
+	// Remember where claude lives: launchd starts with a minimal PATH.
+	cfg, _ := warm.LoadConfig()
+	cfg.Claude = claude
+	if err := warm.SaveConfig(cfg); err != nil {
+		return err
+	}
+	return service.Install(bin, filepath.Dir(claude))
 }

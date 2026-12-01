@@ -39,7 +39,7 @@ func TestPickerArrowsAndEnter(t *testing.T) {
 	now := time.Now()
 	s := &monitor.Session{ID: "s1", Title: "demo", State: monitor.Idle, Conv: &transcript.Conversation{
 		LastRequestStart: now.Add(-time.Minute), CacheTTL: "1h", LastUsage: transcript.Usage{CacheRead: 70000}}}
-	m := New(nil, true, false)
+	m := New(nil, Actions{})
 	m.cfg = warm.DefaultConfig()
 	m.sessions = []*monitor.Session{s}
 	m.warmList = map[string]warm.Entry{}
@@ -71,12 +71,85 @@ func TestColdSessionIsRefused(t *testing.T) {
 	t.Setenv("EMBER_HOME", t.TempDir())
 	s := &monitor.Session{ID: "s1", Title: "demo", State: monitor.Idle, Conv: &transcript.Conversation{
 		LastRequestStart: time.Now().Add(-10 * time.Minute), CacheTTL: "5m", LastUsage: transcript.Usage{CacheRead: 70000}}}
-	m := New(nil, true, false)
+	m := New(nil, Actions{})
 	m.cfg = warm.DefaultConfig()
 	m.sessions = []*monitor.Session{s}
 	out, _ := m.Update(key("w"))
 	m = out.(Model)
 	if m.picking != "" || !strings.Contains(m.flash, "already expired") {
 		t.Errorf("picking=%q flash=%q, want a refusal", m.picking, m.flash)
+	}
+}
+
+func press(m Model, keys ...string) Model {
+	for _, k := range keys {
+		var km tea.KeyMsg
+		switch k {
+		case "up":
+			km = tea.KeyMsg{Type: tea.KeyUp}
+		case "down":
+			km = tea.KeyMsg{Type: tea.KeyDown}
+		default:
+			km = key(k)
+		}
+		out, _ := m.Update(km)
+		m = out.(Model)
+	}
+	return m
+}
+
+func TestFirstRunSetup(t *testing.T) {
+	t.Setenv("EMBER_HOME", t.TempDir())
+	hooksOn := false
+	act := Actions{
+		HooksInstalled: func() bool { return hooksOn },
+		SetHooks:       func(on bool) error { hooksOn = on; return nil },
+	}
+	m := New(nil, act).Setup()
+	if m.view != settingsView || !strings.Contains(m.View(), "Welcome to ember") {
+		t.Fatal("setup screen not shown")
+	}
+	// Row 0 is live status: left turns it on.
+	m = press(m, "left")
+	if !hooksOn || !m.hooksOK {
+		t.Fatal("hooks not installed from the setup screen")
+	}
+	// Row 3 is "Keep warm for": move from 4h to 8h.
+	m = press(m, "down", "down", "down", "right")
+	if cfg, _ := warm.LoadConfig(); time.Duration(cfg.MaxWarm) != 8*time.Hour || cfg.SetupDone {
+		t.Fatalf("config = %+v", cfg)
+	}
+	// The background warmer row can't be changed off macOS.
+	if !strings.Contains(m.View(), "macOS only") {
+		t.Error("service row should say it's macOS only")
+	}
+	// Jump to Done and finish.
+	for i := 0; i < 10; i++ {
+		m = press(m, "down")
+	}
+	m = press(m, "enter")
+	if m.view != listView {
+		t.Fatal("setup not closed")
+	}
+	if cfg, _ := warm.LoadConfig(); !cfg.SetupDone || time.Duration(cfg.MaxWarm) != 8*time.Hour {
+		t.Fatalf("config after setup = %+v", cfg)
+	}
+}
+
+func TestSettingsFromList(t *testing.T) {
+	t.Setenv("EMBER_HOME", t.TempDir())
+	m := New(nil, Actions{})
+	m = press(m, "s")
+	if m.view != settingsView || m.setup {
+		t.Fatal("s should open settings")
+	}
+	// Keep warm after ember closes: row 6, enter toggles it to yes.
+	m = press(m, "down", "down", "down", "down", "down", "down", "enter")
+	if cfg, _ := warm.LoadConfig(); !cfg.KeepWarmAfterQuit {
+		t.Error("keep_warm_after_quit not saved")
+	}
+	m = press(m, "esc")
+	if m.view != listView {
+		t.Error("esc should go back")
 	}
 }

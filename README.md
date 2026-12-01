@@ -9,18 +9,17 @@ Needs Go 1.24 or later.
 ```bash
 git clone https://github.com/StefanoFibbi/ember && cd ember
 go install ./cmd/ember   # puts ember in $(go env GOPATH)/bin
-ember install   # optional, recommended: adds ember's hooks to ~/.claude/settings.json
-ember service install   # run the warmer in the background (macOS, starts at login)
-ember           # open the session list, press w on a session to keep it warm
+ember           # first run: a setup screen, then your sessions; press w on one to keep it warm
 ```
 
-`ember install` backs up your settings file first and only adds its own hook entries. `ember uninstall` removes them again. Sessions pick up the hooks when they start or resume.
+The setup screen turns on live status (ember's hooks in `~/.claude/settings.json`), the background warmer (macOS, starts at login) and the warming defaults. Press `s` in ember to change them later. The same things are available as commands: `ember install` / `ember uninstall` for the hooks, `ember service install` / `uninstall` for the warmer. Changing Claude Code's settings backs up the file first and only touches ember's own hook entries and `idleCompaction`. Sessions pick up the hooks when they start or resume.
 
 ## Commands
 
 | Command | What it does |
 | --- | --- |
-| `ember` | Terminal UI. Enter opens a session, Enter on a sub-agent opens its work, Esc goes back. |
+| `ember` | Terminal UI. Enter opens a session, Enter on a sub-agent opens its work, Esc goes back, `s` opens settings. The first time, it opens a setup screen. |
+| `ember setup` | Open the setup screen again. |
 | `ember ls [--json]` | The same list as plain text or JSON. |
 | `ember install` / `ember uninstall` | Add or remove the hooks that give live status. |
 | `ember warm <id> [--for 2h]` / `ember unwarm <id>` | Keep a session warm, or stop. A unique prefix of the id is enough. |

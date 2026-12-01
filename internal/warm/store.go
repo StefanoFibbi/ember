@@ -30,6 +30,8 @@ type Config struct {
 	// KeepWarmAfterQuit keeps warming sessions after you close the ember
 	// terminal UI. When false (the default), closing ember stops them all.
 	KeepWarmAfterQuit bool `json:"keep_warm_after_quit"`
+	// SetupDone is set once you finish the first-run setup in ember.
+	SetupDone bool `json:"setup_done"`
 	// Claude is the path to the claude binary (found on PATH when empty).
 	Claude string `json:"claude,omitempty"`
 }

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -70,5 +71,23 @@ func TestInstallRefusesBrokenJSON(t *testing.T) {
 func TestCommandQuoting(t *testing.T) {
 	if got := Command("/Users/a b/ember"); got != `'/Users/a b/ember' hook --ember` {
 		t.Errorf("got %q", got)
+	}
+}
+
+func TestSetIdleCompaction(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	os.WriteFile(path, []byte(`{"model":"opus","hooks":{"Stop":[]}}`), 0o600)
+	if _, err := SetIdleCompaction(path, true); err != nil {
+		t.Fatal(err)
+	}
+	if !IdleCompactionOff(path) {
+		t.Fatal("idle compaction still on")
+	}
+	if _, err := SetIdleCompaction(path, false); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(path)
+	if IdleCompactionOff(path) || strings.Contains(string(raw), "idleCompaction") || !strings.Contains(string(raw), `"model": "opus"`) {
+		t.Errorf("settings after turning it back on: %s", raw)
 	}
 }

@@ -25,6 +25,7 @@ const (
 	listView view = iota
 	sessionView
 	agentView
+	settingsView
 )
 
 // Model is the bubbletea model.
@@ -37,7 +38,11 @@ type Model struct {
 	warmer   bool // background warmer is running
 	flash    string
 	picking  string // session id while choosing how long to keep it warm
-	pickIdx  int    // highlighted option in warm.Durations
+	act      Actions
+	setup    bool // first-run setup is showing
+	prevView view
+	setRow   int
+	pickIdx  int // highlighted option in warm.Durations
 	cfg      warm.Config
 	sessions []*monitor.Session
 	err      error
@@ -52,8 +57,17 @@ type Model struct {
 }
 
 // New returns the initial model.
-func New(mon *monitor.Monitor, hooksInstalled, idleCompactionOff bool) Model {
-	return Model{mon: mon, hooksOK: hooksInstalled, idleOff: idleCompactionOff, store: &warm.Store{}, vp: viewport.New(80, 20)}
+func New(mon *monitor.Monitor, act Actions) Model {
+	m := Model{mon: mon, act: act, store: &warm.Store{}, vp: viewport.New(80, 20)}
+	m.cfg, _ = warm.LoadConfig()
+	m.refreshStatus()
+	return m
+}
+
+// Setup returns the model with the first-run setup screen open.
+func (m Model) Setup() Model {
+	m.openSettings(true)
+	return m
 }
 
 type scanMsg struct {
@@ -109,6 +123,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if m.view == settingsView {
+		return m.settingsKey(k)
+	}
 	if m.picking != "" {
 		return m.pickKey(k)
 	}
@@ -117,6 +134,9 @@ func (m Model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 	case "r":
 		return m, m.scan()
+	case "s":
+		m.openSettings(false)
+		return m, nil
 	case "w":
 		var s *monitor.Session
 		if m.view == listView {
@@ -299,7 +319,7 @@ func (m *Model) session() *monitor.Session {
 }
 
 func (m *Model) refreshDetail(top bool) {
-	if m.view == listView {
+	if m.view == listView || m.view == settingsView {
 		return
 	}
 	s := m.session()
@@ -357,8 +377,10 @@ func stateIcon(s monitor.State) string {
 // View renders the current screen.
 func (m Model) View() string {
 	switch m.view {
+	case settingsView:
+		return m.settingsView()
 	case sessionView, agentView:
-		help := "↑/↓ sub-agent · enter open · w keep warm on/off · pgup/pgdn scroll · esc back · " + m.quitHelp()
+		help := "↑/↓ sub-agent · enter open · w keep warm on/off · s settings · pgup/pgdn scroll · esc back · " + m.quitHelp()
 		if m.view == agentView {
 			help = "pgup/pgdn scroll · esc back · " + m.quitHelp()
 		}
@@ -388,10 +410,10 @@ func (m Model) listView() string {
 		bold.Render(fmt.Sprintf("%d need you", counts["need you"])) +
 		dim.Render(fmt.Sprintf(" · %d working · %d idle", counts["working"], counts["idle"])) + "\n")
 	if !m.hooksOK {
-		b.WriteString(warnSt.Render("Live status is off: run `ember install` so approvals and finished turns show up right away.") + "\n")
+		b.WriteString(warnSt.Render("Live status is off: press s and turn it on, so approvals and finished turns show up right away.") + "\n")
 	}
 	if !m.warmer && m.activeWarm() > 0 {
-		b.WriteString(warnSt.Render("The warmer isn't running, so nothing is being kept warm: run `ember service install`, or `ember warmer` in another terminal.") + "\n")
+		b.WriteString(warnSt.Render("The warmer isn't running, so nothing is being kept warm: press s and turn on the background warmer, or run `ember warmer` in another terminal.") + "\n")
 	}
 	if m.err != nil {
 		b.WriteString(warnSt.Render("Error: "+m.err.Error()) + "\n")
@@ -451,7 +473,7 @@ func (m Model) listView() string {
 	if m.picking != "" {
 		b.WriteString("\n" + m.pickerLine())
 	} else {
-		b.WriteString("\n" + dim.Render("↑/↓ move · enter details · w keep warm on/off · r refresh · "+m.quitHelp()))
+		b.WriteString("\n" + dim.Render("↑/↓ move · enter details · w keep warm on/off · s settings · r refresh · "+m.quitHelp()))
 	}
 	return b.String()
 }
@@ -705,7 +727,7 @@ func (m Model) warmLong(s *monitor.Session, now time.Time) string {
 		out += pad + "Claude is working, so its own requests keep the cache warm. Pings resume when it stops."
 	}
 	if !m.warmer {
-		out += pad + warnSt.Render("The warmer isn't running: start it with `ember service install`.")
+		out += pad + warnSt.Render("The warmer isn't running: press s and turn on the background warmer.")
 	}
 	if !m.idleOff && s.Conv.CacheTTL == "1h" && s.Conv.LastUsage.Context() >= 100_000 {
 		out += pad + dim.Render("Claude Code may compact this conversation after about an hour idle. Set \"idleCompaction\": false to keep its full history.")
