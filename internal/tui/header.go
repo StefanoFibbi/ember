@@ -28,11 +28,16 @@ func (m Model) logo(withWord bool) []string {
 		lines[1] = heading.Render(" ember")
 		return lines
 	}
-	t := m.animT
+	return logoLines(m.logoTime(), withWord, darkBackground())
+}
+
+// logoTime is the time the logo and the rule are drawn at: a fixed,
+// good-looking frame when the animation is off.
+func (m Model) logoTime() float64 {
 	if m.cfg.StillLogo {
-		t = 1.3 // a good-looking frame
+		return 1.3
 	}
-	return logoLines(t, withWord, darkBackground())
+	return m.animT
 }
 
 func (m Model) statusBlock(compact bool) []string {
@@ -206,7 +211,7 @@ func (m Model) header() string {
 		}
 		lines[r] = l
 	}
-	return strings.Join(lines, "\n") + "\n" + emberRule(w, darkBackground() && !plainLogo())
+	return strings.Join(lines, "\n") + "\n" + emberRule(w, darkBackground() && !plainLogo(), m.logoTime())
 }
 
 // headerHeight is the number of lines the header takes, rule included.

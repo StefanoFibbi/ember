@@ -17,7 +17,8 @@ import (
 
 const (
 	logoPxH = headerRows * 2 // pixel rows
-	flameW  = 9
+	flameW  = 7
+	flameH  = 6 // pixel rows, the same as the word
 	logoGap = 2 // pixels between flame and word
 )
 
@@ -68,8 +69,12 @@ var blockFont = [3]string{
 }
 
 // wordTop is the pixel row the word starts on, so its three cells line up
-// with the status lines beside it.
-const wordTop = 2
+// with the status lines beside it. The flame sits on the same baseline and
+// rises one pixel above the letters.
+const (
+	wordTop  = 2
+	flameTop = wordTop - 1
+)
 
 // wordMask is the word as pixels, six rows tall.
 var wordMask = func() [][]bool {
@@ -126,12 +131,14 @@ func (l tongue) covers(x, y, t float64) bool {
 }
 
 // coverage is the share of pixel (x, y) a tongue covers, sampled 4x4.
-func (l tongue) coverage(x, y int, t float64) float64 {
+// Tongues are laid out on an 8-row grid; k scales that to the flame's
+// height.
+func (l tongue) coverage(x, y int, k, t float64) float64 {
 	const n = 4
 	hit := 0
 	for sy := 0; sy < n; sy++ {
 		for sx := 0; sx < n; sx++ {
-			if l.covers(float64(x)+(float64(sx)+0.5)/n, float64(y)+(float64(sy)+0.5)/n, t) {
+			if l.covers(float64(x)+(float64(sx)+0.5)/n, (float64(y)+(float64(sy)+0.5)/n)/k, t) {
 				hit++
 			}
 		}
@@ -158,7 +165,8 @@ func flameColour(h float64) rgb {
 	return bands[0].c
 }
 
-// flame draws the flame at time t (seconds) into px, at column x0. Three
+// flame draws the flame at time t (seconds) into px, at column x0, level
+// with the word. Three
 // nested tongues (red, orange, yellow) make the body, so it is hottest low
 // in the middle; two small tongues lick up from its shoulders.
 // On dark terminals (halo) its faint edge glows.
@@ -178,20 +186,21 @@ func flame(px [][]pixel, x0 int, t float64, halo bool) {
 		{base: 5.8, tip: 1.2 + 0.7*math.Sin(t*3.1), r: w * 0.16, cx: c - w*0.17, sway: -0.6 - 0.3*math.Sin(t*2.3), round: 0.3, heat: 1, ripple: 0.25},
 		{base: 5.8, tip: 2.3 + 0.6*math.Sin(t*3.7+2), r: w * 0.15, cx: c + w*0.17, sway: 0.5 + 0.3*math.Sin(t*2.9), round: 0.3, heat: 0.95, ripple: 0.25, phase: 2},
 	}
-	for y := 0; y < logoPxH; y++ {
+	const k = flameH / 8.0
+	for y := 0; y < flameH; y++ {
 		for x := 0; x < flameW; x++ {
 			h := 0.0
 			for _, l := range body {
-				h += l.coverage(x, y, t) * l.heat
+				h += l.coverage(x, y, k, t) * l.heat
 			}
 			for _, l := range licks {
-				h = math.Max(h, l.coverage(x, y, t)*l.heat)
+				h = math.Max(h, l.coverage(x, y, k, t)*l.heat)
 			}
 			switch {
 			case h >= 0.5:
-				px[y][x0+x] = pixel{c: flameColour(h), set: true}
-			case halo && h >= 0.2:
-				px[y][x0+x] = pixel{c: emberHalo, set: true}
+				px[flameTop+y][x0+x] = pixel{c: flameColour(h), set: true}
+			case halo && h >= 0.3:
+				px[flameTop+y][x0+x] = pixel{c: emberHalo, set: true}
 			}
 		}
 	}
@@ -220,7 +229,12 @@ func word(px [][]pixel, x0 int, t float64) {
 	}
 }
 
-var cellStyles sync.Map // "fg bg" -> lipgloss.Style
+// cellStyles caches styles by "fg bg". The animation makes new colours
+// all the time, so the cache starts over once it grows large.
+var (
+	cellStylesMu sync.Mutex
+	cellStyles   = map[string]lipgloss.Style{}
+)
 
 func cell(top, bottom pixel) string {
 	if top.set && bottom.set && (top.solid || bottom.solid) {
@@ -239,14 +253,19 @@ func cell(top, bottom pixel) string {
 
 func styleFor(fg, bg string) lipgloss.Style {
 	key := fg + " " + bg
-	if s, ok := cellStyles.Load(key); ok {
-		return s.(lipgloss.Style)
+	cellStylesMu.Lock()
+	defer cellStylesMu.Unlock()
+	if s, ok := cellStyles[key]; ok {
+		return s
 	}
 	s := lipgloss.NewStyle().Foreground(lipgloss.Color(fg))
 	if bg != "" {
 		s = s.Background(lipgloss.Color(bg))
 	}
-	cellStyles.Store(key, s)
+	if len(cellStyles) >= 4096 {
+		cellStyles = map[string]lipgloss.Style{}
+	}
+	cellStyles[key] = s
 	return s
 }
 
@@ -275,16 +294,32 @@ func logoLines(t float64, withWord, halo bool) []string {
 	return lines
 }
 
-// emberRule is the line under the header: a warm glow fading out.
-func emberRule(w int, dark bool) string {
+// Colours of the line under the header, from its hot left end to its
+// cooler right end: warm all the way, so it stays visible on dark
+// terminals.
+var ruleStops = []rgb{hex("#ffb43a"), hex("#ff8424"), hex("#ee5f1e"), hex("#c9481c"), hex("#a63f1f")}
+
+// emberRule is the line under the header at time t. On dark terminals it
+// glows like a strip of embers: hot on the left and cooling to the right,
+// each stretch flickering, with a bright pulse of heat running along it.
+func emberRule(w int, dark bool, t float64) string {
 	if !dark {
 		return ruleSt.Render(strings.Repeat("─", w))
 	}
+	const period = 4.0
+	n := float64(max(1, w-1))
+	pulse := math.Mod(t, period)/period*(n+30) - 15
 	var b strings.Builder
-	start, end := hex("#ff8a1f"), hex("#2a1206")
 	for x := 0; x < w; x++ {
-		t := math.Pow(float64(x)/float64(max(1, w-1)), 0.5)
-		b.WriteString(styleFor(mix(start, end, t).String(), "").Render("─"))
+		fx := float64(x)
+		c := gradient(ruleStops, math.Pow(fx/n, 0.7))
+		// Embers brighten and dim at their own pace.
+		flicker := 0.5 + 0.5*math.Sin(fx*0.9+t*4.1)*math.Sin(fx*0.37-t*2.3)
+		c = mix(c, ruleStops[0], 0.35*flicker)
+		if boost := 1 - math.Abs(fx-pulse)/8; boost > 0 {
+			c = mix(c, hotWhite, 0.85*boost*boost)
+		}
+		b.WriteString(styleFor(c.String(), "").Render("━"))
 	}
 	return b.String()
 }
