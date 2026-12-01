@@ -27,6 +27,9 @@ type Config struct {
 	MinReadShare float64 `json:"min_read_share"`
 	// StopOnExit stops warming when the Claude Code process for the session exits.
 	StopOnExit bool `json:"stop_on_exit"`
+	// KeepWarmAfterQuit keeps warming sessions after you close the ember
+	// terminal UI. When false (the default), closing ember stops them all.
+	KeepWarmAfterQuit bool `json:"keep_warm_after_quit"`
 	// Claude is the path to the claude binary (found on PATH when empty).
 	Claude string `json:"claude,omitempty"`
 }
@@ -154,6 +157,22 @@ func (s *Store) Enable(id string, d time.Duration) error {
 		e.Until = now.Add(d)
 		m[id] = e
 	})
+}
+
+// DisableAll stops warming every session, with the given reason, and
+// returns how many were stopped.
+func (s *Store) DisableAll(reason string) (int, error) {
+	n := 0
+	err := s.Update(func(m map[string]Entry) {
+		for id, e := range m {
+			if e.Active() {
+				e.Stopped, e.StopReason = time.Now(), reason
+				m[id] = e
+				n++
+			}
+		}
+	})
+	return n, err
 }
 
 // Disable stops warming a session at your request.

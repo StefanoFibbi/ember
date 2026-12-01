@@ -22,6 +22,7 @@ import (
 	"github.com/StefanoFibbi/ember/internal/hooks"
 	"github.com/StefanoFibbi/ember/internal/monitor"
 	"github.com/StefanoFibbi/ember/internal/service"
+	"github.com/StefanoFibbi/ember/internal/transcript"
 	"github.com/StefanoFibbi/ember/internal/tui"
 	"github.com/StefanoFibbi/ember/internal/warm"
 )
@@ -38,6 +39,7 @@ Usage:
   ember warmer             run the warmer in this terminal
   ember service install    run the warmer in the background on macOS (starts at login)
   ember service uninstall  stop and remove the background warmer
+  ember cost [--json] [--days N]  what keeping caches warm cost and saved (also: ember --cost-report)
   ember config             show settings and where to change them
   ember install            add ember's hooks to ~/.claude/settings.json (live status)
   ember uninstall          remove ember's hooks
@@ -52,6 +54,8 @@ func main() {
 	cmd := ""
 	if len(args) > 0 && len(args[0]) > 0 && args[0][0] != '-' {
 		cmd, args = args[0], args[1:]
+	} else if len(args) > 0 && (args[0] == "--cost-report" || args[0] == "-cost-report") {
+		cmd, args = "cost", args[1:]
 	}
 	var err error
 	switch cmd {
@@ -71,6 +75,8 @@ func main() {
 		err = runWarmer()
 	case "service":
 		err = runService(args)
+	case "cost", "cost-report":
+		err = runCost(args)
 	case "config":
 		err = runConfig()
 	case "hook":
@@ -107,8 +113,27 @@ func runTUI(args []string) error {
 		return err
 	}
 	settings := hooks.SettingsPath()
+	tui.InitMarkdown()
 	p := tea.NewProgram(tui.New(mon, hooks.Installed(settings), hooks.IdleCompactionOff(settings)), tea.WithAltScreen(), tea.WithMouseCellMotion())
+	// Closing the terminal window sends SIGHUP: quit cleanly so warming
+	// still stops.
+	hup := make(chan os.Signal, 1)
+	signal.Notify(hup, syscall.SIGHUP)
+	go func() {
+		if _, ok := <-hup; ok {
+			p.Quit()
+		}
+	}()
 	_, err = p.Run()
+	signal.Stop(hup)
+	close(hup)
+	if cfg, _ := warm.LoadConfig(); !cfg.KeepWarmAfterQuit {
+		if n, serr := (&warm.Store{}).DisableAll("ember was closed"); serr != nil {
+			fmt.Fprintln(os.Stderr, "ember: couldn't stop warming:", serr)
+		} else if n > 0 {
+			fmt.Printf("Stopped keeping %d session(s) warm. Set keep_warm_after_quit in %s to keep them warm after ember closes.\n", n, filepath.Join(events.Dir(), "config.json"))
+		}
+	}
 	return err
 }
 
@@ -365,8 +390,102 @@ func runConfig() error {
 	fmt.Println("lead: how long before the cache expires ember pings (default 10s). Claude Code needs a few seconds to start, so a lead that's too short makes pings miss.")
 	fmt.Println("min_read_share: a ping that reads less than this share from the cache stops warming.")
 	fmt.Println("stop_on_exit: stop warming when the Claude Code process for the session exits.")
+	fmt.Println("keep_warm_after_quit: keep sessions warm after you close ember (default false: closing ember stops all warming).")
 	if !hooks.IdleCompactionOff(hooks.SettingsPath()) {
 		fmt.Println("\nTip: Claude Code compacts long conversations after about an hour idle. Add \"idleCompaction\": false to ~/.claude/settings.json so warmed sessions keep their full history.")
 	}
 	return nil
+}
+
+func runCost(args []string) error {
+	fs := flag.NewFlagSet("cost", flag.ContinueOnError)
+	asJSON := fs.Bool("json", false, "print JSON")
+	days := fs.Int("days", 0, "only pings from the last N days (default: all)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	pings, err := warm.ReadPingLog()
+	if err != nil {
+		return err
+	}
+	if *days > 0 {
+		cut := time.Now().AddDate(0, 0, -*days)
+		kept := pings[:0]
+		for _, p := range pings {
+			if p.At.After(cut) {
+				kept = append(kept, p)
+			}
+		}
+		pings = kept
+	}
+	convs := map[string]*transcript.Conversation{}
+	for _, p := range pings {
+		if _, done := convs[p.SessionID]; done {
+			continue
+		}
+		convs[p.SessionID] = nil
+		matches, _ := filepath.Glob(filepath.Join(monitor.ProjectsDir(), "*", p.SessionID+".jsonl"))
+		if len(matches) > 0 {
+			if c, perr := transcript.ParseFile(matches[0]); perr == nil {
+				convs[p.SessionID] = c
+			}
+		}
+	}
+	cfg, _ := warm.LoadConfig()
+	rows := warm.CostReport(pings, convs, cfg.MinReadShare)
+	if *asJSON {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(rows)
+	}
+	if len(rows) == 0 {
+		fmt.Println("ember hasn't kept any session warm yet, so there is nothing to report.")
+		return nil
+	}
+	var t warm.SessionCost
+	estimated := false
+	tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "SESSION\tPINGS\tPING COST\tWARM RESUMES\tREBUILDS AVOIDED\tNET SAVED\t")
+	for _, r := range rows {
+		title := r.Title
+		if title == "" {
+			title = r.SessionID
+		}
+		mark := ""
+		if r.Estimated {
+			mark, estimated = "*", true
+		}
+		fmt.Fprintf(tw, "%s\t%d\t%s\t%d\t%s\t%s%s\t\n", clip(title, 44), r.Pings, usd(r.PingCost), r.Resumes, usd(r.Avoided), signedUSD(r.Net), mark)
+		t.Pings += r.Pings
+		t.Misses += r.Misses
+		t.PingCost += r.PingCost
+		t.Resumes += r.Resumes
+		t.Avoided += r.Avoided
+		t.Net += r.Net
+	}
+	fmt.Fprintf(tw, "Total\t%d\t%s\t%d\t%s\t%s\t\n", t.Pings, usd(t.PingCost), t.Resumes, usd(t.Avoided), signedUSD(t.Net))
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	fmt.Println()
+	fmt.Println("PING COST is what ember's pings cost. A WARM RESUME is when you came back to a session after its cache")
+	fmt.Println("would have expired, but ember had kept it warm. REBUILDS AVOIDED is what re-caching that context would")
+	fmt.Println("have cost on those resumes. NET SAVED = rebuilds avoided - ping cost.")
+	fmt.Println("Prices are API list prices. On a Claude subscription (Pro/Max) you don't pay these; they show the usage saved.")
+	if t.Misses > 0 {
+		fmt.Printf("%d ping(s) missed the cache or failed; their cost is included.\n", t.Misses)
+	}
+	if estimated {
+		fmt.Println("* model price unknown to ember: estimated with Claude Opus 5.5 prices.")
+	}
+	return nil
+}
+
+func usd(v float64) string { return fmt.Sprintf("$%.2f", v) }
+
+func signedUSD(v float64) string {
+	if v < 0 {
+		return fmt.Sprintf("-$%.2f", -v)
+	}
+	return fmt.Sprintf("+$%.2f", v)
 }

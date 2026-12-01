@@ -26,6 +26,7 @@ ember           # open the session list, press w on a session to keep it warm
 | `ember warm <id> [--for 2h]` / `ember unwarm <id>` | Keep a session warm, or stop. A unique prefix of the id is enough. |
 | `ember warmer` | Run the warmer in this terminal. |
 | `ember service install` / `uninstall` / `status` | Run the warmer as a macOS background service. |
+| `ember cost [--json] [--days N]` | What keeping caches warm cost and saved. Also `ember --cost-report`. |
 | `ember config` | Show the warmer's settings. |
 | `--days N` | Include sessions active in the last N days (default 7). |
 
@@ -77,7 +78,8 @@ Warming stops on its own when:
 - a ping reads less than 90% from the cache (`min_read_share`), because a miss costs as much as a rebuild. With a 10-second lead this can happen if Claude Code is slow to start; raise `lead` in the config if it does,
 - the cache expired before ember could ping (for example the warmer wasn't running),
 - three pings in a row fail, or the conversation is cleared with `/clear`,
-- the Claude Code process exits, if you set `stop_on_exit`.
+- the Claude Code process exits, if you set `stop_on_exit`,
+- you close ember (`q`, Ctrl+C or closing the terminal window). The background service stays installed but has nothing to do, so it costs nothing. Set `keep_warm_after_quit` to `true` to keep sessions warm after ember closes.
 
 While Claude is working, its own requests keep the cache warm, so ember doesn't ping.
 
@@ -86,6 +88,17 @@ Settings live in `~/.ember/config.json` (`ember config` shows them). Pings are l
 **Idle compaction:** Claude Code compacts long conversations (200k+ tokens) after about an hour idle on the 1-hour TTL, replacing the history with a summary. That defeats warming, so if you warm long sessions, add `"idleCompaction": false` to `~/.claude/settings.json`. It's a global setting.
 
 **API key with a 5-minute TTL:** ember pings about every 4 minutes. For long breaks it's usually cheaper to set `CLAUDE_CODE_PROMPT_CACHE_TTL=1h`, so ember only pings about once an hour.
+
+## Cost report
+
+`ember cost` (or `ember --cost-report`) shows, per session, what ember's pings cost and what they saved:
+
+- **PING COST**: the pings' own cost, misses included.
+- **WARM RESUMES**: times you came back to a session after its cache would have expired on its own (more than one TTL after the previous request), within one TTL of a ping that hit the cache, and the request read from the cache.
+- **REBUILDS AVOIDED**: for those requests, the cost of writing the cached tokens again (1.25x the input price for 5m, 2x for 1h) minus the cost of reading them.
+- **NET SAVED**: rebuilds avoided minus ping cost. Warming a session you never come back to only costs.
+
+Prices are API list prices per model. On a Pro or Max subscription you don't pay them; read them as usage saved.
 
 ## Spikes
 

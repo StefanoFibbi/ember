@@ -358,9 +358,9 @@ func stateIcon(s monitor.State) string {
 func (m Model) View() string {
 	switch m.view {
 	case sessionView, agentView:
-		help := "↑/↓ sub-agent · enter open · w keep warm on/off · pgup/pgdn scroll · esc back · q quit"
+		help := "↑/↓ sub-agent · enter open · w keep warm on/off · pgup/pgdn scroll · esc back · " + m.quitHelp()
 		if m.view == agentView {
-			help = "pgup/pgdn scroll · esc back · q quit"
+			help = "pgup/pgdn scroll · esc back · " + m.quitHelp()
 		}
 		if m.picking != "" {
 			help = m.pickerLine()
@@ -451,7 +451,7 @@ func (m Model) listView() string {
 	if m.picking != "" {
 		b.WriteString("\n" + m.pickerLine())
 	} else {
-		b.WriteString("\n" + dim.Render("↑/↓ move · enter details · w keep warm on/off · r refresh · q quit"))
+		b.WriteString("\n" + dim.Render("↑/↓ move · enter details · w keep warm on/off · r refresh · "+m.quitHelp()))
 	}
 	return b.String()
 }
@@ -478,19 +478,19 @@ func (m Model) sessionDetail(s *monitor.Session) string {
 	kv("Resume", "cd "+shellPath(s.Project)+" && claude --resume "+s.ID)
 
 	if c.LastPrompt != "" {
-		b.WriteString("\n" + bold.Render("Your last prompt") + "\n" + wrap(transcript.FirstLine(c.LastPrompt, 400), m.width) + "\n")
+		b.WriteString("\n" + m.section("Your last prompt") + "\n" + wrap(transcript.FirstLine(c.LastPrompt, 400), m.width) + "\n")
 	}
 	if c.LastText != "" {
-		b.WriteString("\n" + bold.Render("Claude's last message") + "\n" + wrap(lastLines(c.LastText, 25), m.width) + "\n")
+		b.WriteString("\n" + m.section("Claude's last message") + "\n" + markdown(c.LastText, m.width) + "\n")
 	}
 	if len(c.Pending) > 0 {
-		b.WriteString("\n" + bold.Render("Waiting on") + "\n")
+		b.WriteString("\n" + m.section("Waiting on") + "\n")
 		for _, p := range c.Pending {
 			b.WriteString("  " + p.Name + "  " + dim.Render(p.Summary) + "\n")
 		}
 	}
 
-	b.WriteString("\n" + bold.Render(fmt.Sprintf("Sub-agents (%d)", len(s.Subagents))) + "\n")
+	b.WriteString("\n" + m.section(fmt.Sprintf("Sub-agents (%d)", len(s.Subagents))) + "\n")
 	if len(s.Subagents) == 0 {
 		b.WriteString(dim.Render("  none") + "\n")
 	}
@@ -532,8 +532,8 @@ func (m Model) agentDetail(s *monitor.Session, a monitor.Subagent) string {
 	kv("Tokens", fmt.Sprintf("%s in (%s from cache) · %s out", kTokens(c.TotalUsage.Context()), kTokens(c.TotalUsage.CacheRead), kTokens(c.TotalUsage.Output)))
 	kv("File", c.Path)
 
-	b.WriteString("\n" + bold.Render("Task") + "\n" + wrap(c.FirstPrompt, m.width) + "\n")
-	b.WriteString("\n" + bold.Render(fmt.Sprintf("Tool calls (%d)", len(c.Tools))) + "\n")
+	b.WriteString("\n" + m.section("Task") + "\n" + markdown(c.FirstPrompt, m.width) + "\n")
+	b.WriteString("\n" + m.section(fmt.Sprintf("Tool calls (%d)", len(c.Tools))) + "\n")
 	for _, t := range c.Tools {
 		mark := "✓"
 		if !t.Done {
@@ -548,7 +548,7 @@ func (m Model) agentDetail(s *monitor.Session, a monitor.Subagent) string {
 		if a.Running {
 			title = "Latest message"
 		}
-		b.WriteString("\n" + bold.Render(title) + "\n" + wrap(c.LastText, m.width) + "\n")
+		b.WriteString("\n" + m.section(title) + "\n" + markdown(c.LastText, m.width) + "\n")
 	}
 	return b.String()
 }
@@ -623,14 +623,6 @@ func clip(s string, n int) string {
 		return string(r)
 	}
 	return string(r[:n-1]) + "…"
-}
-
-func lastLines(s string, n int) string {
-	lines := strings.Split(strings.TrimSpace(s), "\n")
-	if len(lines) > n {
-		lines = append([]string{"…"}, lines[len(lines)-n:]...)
-	}
-	return strings.Join(lines, "\n")
 }
 
 func wrap(s string, width int) string {
@@ -721,6 +713,21 @@ func (m Model) warmLong(s *monitor.Session, now time.Time) string {
 	return out
 }
 
+// quitHelp is the quit hint, warning that quitting stops warming.
+func (m Model) quitHelp() string {
+	if n := m.activeWarm(); n > 0 && !m.cfg.KeepWarmAfterQuit {
+		return fmt.Sprintf("q quit (stops warming %d session%s)", n, plural(n))
+	}
+	return "q quit"
+}
+
+func plural(n int) string {
+	if n == 1 {
+		return ""
+	}
+	return "s"
+}
+
 func shortDur(d time.Duration) string {
 	if d < 0 {
 		d = 0
@@ -770,4 +777,17 @@ func exactDur(d time.Duration) string {
 		out += fmt.Sprintf("%ds", sec)
 	}
 	return out
+}
+
+// section renders a section title followed by a rule across the screen.
+func (m Model) section(title string) string {
+	w := m.width
+	if w <= 0 {
+		w = 100
+	}
+	rule := w - lipgloss.Width(title) - 4
+	if rule < 0 {
+		rule = 0
+	}
+	return heading.Render(title) + " " + dim.Render(strings.Repeat("─", rule))
 }

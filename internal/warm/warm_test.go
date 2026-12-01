@@ -282,3 +282,25 @@ func TestReEnableKeepsLastPing(t *testing.T) {
 		t.Errorf("after re-enable: got %s (%s), want wait", got.Action, got.Reason)
 	}
 }
+
+func TestDisableAll(t *testing.T) {
+	t.Setenv("EMBER_HOME", t.TempDir())
+	store := &Store{}
+	store.Enable("a", time.Hour)
+	store.Enable("b", time.Hour)
+	store.Enable("c", time.Hour)
+	store.Disable("c")
+	n, err := store.DisableAll("ember was closed")
+	if err != nil || n != 2 {
+		t.Fatalf("DisableAll = %d, %v; want 2", n, err)
+	}
+	m, _ := store.Load()
+	for id, e := range m {
+		if e.Active() {
+			t.Errorf("%s still active", id)
+		}
+	}
+	if m["a"].StopReason != "ember was closed" || m["c"].StopReason != "turned off" {
+		t.Errorf("reasons: %q, %q", m["a"].StopReason, m["c"].StopReason)
+	}
+}

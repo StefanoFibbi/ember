@@ -43,6 +43,14 @@ type Usage struct {
 // would be re-cached if the cache went cold.
 func (u Usage) Context() int { return u.Input + u.CacheRead + u.CacheCreation }
 
+// Request is one API request of a conversation.
+type Request struct {
+	Start time.Time // when it was sent (its parent record's time)
+	Model string
+	TTL   string // cache TTL it asked for or wrote: "5m" or "1h"; "" if unknown
+	Usage Usage
+}
+
 // ToolCall is one tool use recorded in a conversation.
 type ToolCall struct {
 	ID      string
@@ -82,6 +90,9 @@ type Conversation struct {
 	RequestedTTL string
 	Requests     int
 	TotalUsage   Usage
+	// RequestLog lists every API request of the main conversation, oldest
+	// first, for cost accounting.
+	RequestLog []Request
 
 	// SavedCostUSD is the session cost Claude Code last saved when it exited.
 	// Resuming the session, forked or not, starts its cost counter from here.
@@ -303,6 +314,14 @@ func Parse(r io.Reader) (*Conversation, error) {
 			} else {
 				c.LastRequestStart = ts
 			}
+			reqTTL := rec.PromptCache
+			switch w := msg.Usage.CacheWrites; {
+			case w.FiveMin > 0:
+				reqTTL = "5m"
+			case w.OneHour > 0 && reqTTL == "":
+				reqTTL = "1h"
+			}
+			c.RequestLog = append(c.RequestLog, Request{Start: c.LastRequestStart, Model: msg.Model, TTL: reqTTL, Usage: *msg.Usage})
 		}
 		for _, b := range blocks {
 			switch b.Type {
@@ -435,3 +454,21 @@ func firstLine(s string, max int) string {
 
 // FirstLine returns the first line of s, shortened to max runes.
 func FirstLine(s string, max int) string { return firstLine(s, max) }
+
+// PlainLine returns the first line of Markdown text s with its markup
+// removed (heading and quote markers, bold, inline code), shortened to max
+// runes. Code fences and blank lines are skipped.
+func PlainLine(s string, max int) string {
+	for _, l := range strings.Split(s, "\n") {
+		l = strings.TrimSpace(l)
+		if l == "" || strings.HasPrefix(l, "```") || strings.Trim(l, "-=*_ |:") == "" {
+			continue
+		}
+		l = strings.TrimLeft(l, "#> ")
+		l = strings.NewReplacer("**", "", "__", "", "`", "").Replace(l)
+		if l = strings.TrimSpace(l); l != "" {
+			return firstLine(l, max)
+		}
+	}
+	return ""
+}

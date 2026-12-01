@@ -60,3 +60,18 @@ func itoa(n int) string {
 	}
 	return s
 }
+
+func TestPlainLine(t *testing.T) {
+	cases := map[string]string{
+		"## Session scanner done\n\nmore": "Session scanner done",
+		"\n```go\nx := 1\n```":            "x := 1",
+		"**Done.** The `scan` works":      "Done. The scan works",
+		"> quoted":                        "quoted",
+		"---\nAfter the rule":             "After the rule",
+	}
+	for in, want := range cases {
+		if got := PlainLine(in, 80); got != want {
+			t.Errorf("PlainLine(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
