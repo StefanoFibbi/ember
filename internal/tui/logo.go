@@ -89,6 +89,11 @@ var wordMask = func() [][]bool {
 type pixel struct {
 	c   rgb
 	set bool
+	// solid pixels are drawn in the foreground colour only, one colour per
+	// cell: "█" when both pixels of the cell are lit. Terminals with extra
+	// line spacing leave gaps around a background colour, so the word is
+	// drawn this way to keep its letters solid there.
+	solid bool
 }
 
 // tongue is one teardrop of flame: round at the base, pointed at the tip,
@@ -184,9 +189,9 @@ func flame(px [][]pixel, x0 int, t float64, halo bool) {
 			}
 			switch {
 			case h >= 0.5:
-				px[y][x0+x] = pixel{flameColour(h), true}
+				px[y][x0+x] = pixel{c: flameColour(h), set: true}
 			case halo && h >= 0.2:
-				px[y][x0+x] = pixel{emberHalo, true}
+				px[y][x0+x] = pixel{c: emberHalo, set: true}
 			}
 		}
 	}
@@ -210,7 +215,7 @@ func word(px [][]pixel, x0 int, t float64) {
 			boost := math.Max(0, 1-math.Abs(float64(x)+float64(y)*0.6-band)/4)
 			c := gradient(wordStops, pos-1.1*boost)
 			c = mix(c, hotWhite, 0.45*boost*boost)
-			px[wordTop+y][x0+x] = pixel{c, true}
+			px[wordTop+y][x0+x] = pixel{c: c, set: true, solid: true}
 		}
 	}
 }
@@ -218,6 +223,9 @@ func word(px [][]pixel, x0 int, t float64) {
 var cellStyles sync.Map // "fg bg" -> lipgloss.Style
 
 func cell(top, bottom pixel) string {
+	if top.set && bottom.set && (top.solid || bottom.solid) {
+		return styleFor(mix(top.c, bottom.c, 0.5).String(), "").Render("█")
+	}
 	switch {
 	case !top.set && !bottom.set:
 		return " "
