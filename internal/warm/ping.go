@@ -25,7 +25,11 @@ type PingResult struct {
 	CacheRead  int       `json:"cache_read"`
 	CacheWrite int       `json:"cache_write"`
 	Uncached   int       `json:"uncached"`
+	Output     int       `json:"output,omitempty"`
 	CostUSD    float64   `json:"cost_usd"`
+	// ReportedCostUSD is what Claude Code reported, before ember took out
+	// the session's restored cost.
+	ReportedCostUSD float64 `json:"reported_cost_usd,omitempty"`
 	TTL        string    `json:"ttl"` // TTL of the cache entries the ping refreshed or wrote
 	Error      string    `json:"error,omitempty"`
 }
@@ -49,6 +53,7 @@ type claudeJSON struct {
 	CostUSD   float64 `json:"total_cost_usd"`
 	Usage     struct {
 		Input         int `json:"input_tokens"`
+		Output        int `json:"output_tokens"`
 		CacheRead     int `json:"cache_read_input_tokens"`
 		CacheCreation int `json:"cache_creation_input_tokens"`
 		Detail        struct {
@@ -97,7 +102,9 @@ func ClaudePing(ctx context.Context, claude, cwd, sessionID, ttl string) (PingRe
 	res.CacheRead = cj.Usage.CacheRead
 	res.CacheWrite = cj.Usage.CacheCreation
 	res.Uncached = cj.Usage.Input
+	res.Output = cj.Usage.Output
 	res.CostUSD = cj.CostUSD
+	res.ReportedCostUSD = cj.CostUSD
 	switch {
 	case cj.Usage.Detail.OneHour > 0:
 		res.TTL = "1h"

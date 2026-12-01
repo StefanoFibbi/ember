@@ -508,7 +508,7 @@ func runCost(args []string) error {
 	var t warm.SessionCost
 	estimated := false
 	tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "SESSION\tPINGS\tPING COST\tWARM RESUMES\tREBUILDS AVOIDED\tNET SAVED\t")
+	fmt.Fprintln(tw, "SESSION\tPINGS\tMISSES\tPING COST\tPER PING\tWARM RESUMES\tREBUILDS AVOIDED\tNET SAVED\t")
 	for _, r := range rows {
 		title := r.Title
 		if title == "" {
@@ -518,7 +518,7 @@ func runCost(args []string) error {
 		if r.Estimated {
 			mark, estimated = "*", true
 		}
-		fmt.Fprintf(tw, "%s\t%d\t%s\t%d\t%s\t%s%s\t\n", clip(title, 44), r.Pings, usd(r.PingCost), r.Resumes, usd(r.Avoided), signedUSD(r.Net), mark)
+		fmt.Fprintf(tw, "%s\t%d\t%d\t%s\t%s\t%d\t%s\t%s%s\t\n", clip(title, 44), r.Pings, r.Misses, usd(r.PingCost), perPing(r.PingCost, r.Pings), r.Resumes, usd(r.Avoided), signedUSD(r.Net), mark)
 		t.Pings += r.Pings
 		t.Misses += r.Misses
 		t.PingCost += r.PingCost
@@ -526,11 +526,12 @@ func runCost(args []string) error {
 		t.Avoided += r.Avoided
 		t.Net += r.Net
 	}
-	fmt.Fprintf(tw, "Total\t%d\t%s\t%d\t%s\t%s\t\n", t.Pings, usd(t.PingCost), t.Resumes, usd(t.Avoided), signedUSD(t.Net))
+	fmt.Fprintf(tw, "Total\t%d\t%d\t%s\t%s\t%d\t%s\t%s\t\n", t.Pings, t.Misses, usd(t.PingCost), perPing(t.PingCost, t.Pings), t.Resumes, usd(t.Avoided), signedUSD(t.Net))
 	if err := tw.Flush(); err != nil {
 		return err
 	}
 	fmt.Println()
+	fmt.Println("MISSES are pings that failed or read too little from the cache (each one pays for a rebuild).")
 	fmt.Println("PING COST is what ember's pings cost. A WARM RESUME is when you came back to a session after its cache")
 	fmt.Println("would have expired, but ember had kept it warm. REBUILDS AVOIDED is what re-caching that context would")
 	fmt.Println("have cost on those resumes. NET SAVED = rebuilds avoided - ping cost.")
@@ -545,6 +546,13 @@ func runCost(args []string) error {
 }
 
 func usd(v float64) string { return fmt.Sprintf("$%.2f", v) }
+
+func perPing(cost float64, n int) string {
+	if n == 0 {
+		return "-"
+	}
+	return fmt.Sprintf("$%.3f", cost/float64(n))
+}
 
 func signedUSD(v float64) string {
 	if v < 0 {
