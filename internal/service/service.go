@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"text/template"
 
@@ -61,4 +62,26 @@ func Render(bin, path string) (string, error) {
 func xmlEscape(s string) string {
 	r := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;")
 	return r.Replace(s)
+}
+
+// binaryInPlist is the program a launchd plist runs.
+func binaryInPlist(content string) string {
+	m := plistProgram.FindStringSubmatch(content)
+	if m == nil {
+		return ""
+	}
+	return strings.NewReplacer("&lt;", "<", "&gt;", ">", "&quot;", `"`, "&amp;", "&").Replace(m[1])
+}
+
+var plistProgram = regexp.MustCompile(`<key>ProgramArguments</key>\s*<array>\s*<string>([^<]*)</string>`)
+
+// binaryInRunValue is the program in a Windows Run value like
+// "C:\path\ember.exe" warmer --background.
+func binaryInRunValue(v string) string {
+	if strings.HasPrefix(v, `"`) {
+		if i := strings.Index(v[1:], `"`); i >= 0 {
+			return v[1 : i+1]
+		}
+	}
+	return strings.TrimSuffix(v, " warmer --background")
 }

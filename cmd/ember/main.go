@@ -172,6 +172,7 @@ func runTUI(args []string, setup bool) error {
 	if f := fs.Lookup("no-update-check"); f != nil && f.Value.String() == "true" {
 		checkUpdates = false
 	}
+	repaired := repairBackground()
 	settings := hooks.SettingsPath()
 	tui.InitMarkdown()
 	act := tui.Actions{
@@ -206,6 +207,9 @@ func runTUI(args []string, setup bool) error {
 		act.CheckUpdate = updateInfo
 	}
 	model := tui.New(mon, act)
+	if len(repaired) > 0 {
+		model = model.WithNotice(strings.Join(repaired, " "))
+	}
 	if cfg, _ := warm.LoadConfig(); !cfg.SetupDone || setup {
 		model = model.Setup()
 	}
@@ -469,6 +473,9 @@ func runService(args []string) error {
 		}
 		fmt.Println("Stopped and removed the background warmer.")
 	case "status":
+		for _, line := range repairBackground() {
+			fmt.Println(line)
+		}
 		hb, ok := warm.ReadHeartbeat()
 		switch {
 		case warm.Running():
@@ -479,6 +486,10 @@ func runService(args []string) error {
 			fmt.Println("Not running.")
 		}
 		fmt.Println("Installed as a background service:", service.Installed())
+		if b := service.Binary(); b != "" {
+			fmt.Println("It runs:", b)
+		}
+		fmt.Println("Log:", service.LogPath())
 	default:
 		return fmt.Errorf("usage: ember service install|uninstall|status")
 	}
