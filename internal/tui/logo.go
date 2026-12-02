@@ -9,21 +9,18 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-// The logo is pixel art made of whole cells: each pixel is two blank
-// columns of one row, painted with a background colour. Half blocks would
-// fit two pixels in a cell, but on terminals with extra line spacing the
-// background fills the spacing and a block glyph doesn't, so the two halves
-// come out different heights and shapes look off. A background fills the
-// whole cell everywhere. A flame burns on the left, drawn by hand in a few
-// frames whose tip sways and whose heat flickers, and the word "ember" in
-// block letters glows like hot metal with a heat shimmer passing over it.
+// The logo is pixel art drawn with half blocks: each terminal cell holds
+// two square pixels, the top one in the foreground colour of "▀" and the
+// bottom one in its background colour. A flame burns on the left, drawn
+// by hand in a few frames whose tip sways and whose heat flickers, and the
+// word "ember" in block letters glows like hot metal with a heat shimmer
+// passing over it.
 
 const (
-	logoPxH = headerRows // pixel rows: one per header row
-	pxCols  = 2          // columns per pixel, so pixels come out about square
-	flameW  = 5
+	logoPxH = headerRows * 2 // pixel rows
+	flameW  = 7
 	flameH  = 5 // pixel rows, the same as the letters
-	logoGap = 1 // pixels between flame and word
+	logoGap = 2 // pixels between flame and word
 )
 
 type rgb struct{ r, g, b float64 }
@@ -59,6 +56,8 @@ var (
 	fireStops = []rgb{hex("#a61d0b"), hex("#e0401a"), hex("#ff7a1c"), hex("#ffb03a"), hex("#ffdc7a"), hex("#fff6d8")}
 	// The word, from its bright top to its deep red base.
 	wordStops = []rgb{hex("#ffe58a"), hex("#ffb22e"), hex("#ff7f1f"), hex("#f0501a"), hex("#c8301a")}
+	// The faint halo around the flame on dark terminals.
+	emberHalo = hex("#3a130a")
 	hotWhite  = hex("#fff6d8")
 )
 
@@ -70,10 +69,14 @@ var blockFont = [3]string{
 	"▀▀▀▀ ▀   ▀ ▀▀▀  ▀▀▀▀ ▀  ▀",
 }
 
-// wordTop is the pixel row the word starts on. The letters fill the
-// header's height, and the flame is level with them.
+// wordTop is the pixel row the word starts on, centred on the status
+// lines beside it. It starts in the bottom half of a cell so the letters
+// end at the bottom of one: then no letter has a pixel alone in the top
+// half of a cell under another, which on terminals with extra line
+// spacing shows as a stripe (see fillStripes). The flame is level with
+// the letters, top and bottom.
 const (
-	wordTop  = 0
+	wordTop  = 3
 	flameTop = wordTop
 )
 
@@ -91,50 +94,54 @@ var wordMask = func() [][]bool {
 	return rows
 }()
 
-// pixel is one logo pixel: lit in colour c, or empty.
+// pixel is one logo pixel: lit, or a glow, or empty.
 type pixel struct {
 	c   rgb
 	set bool
 }
 
-// flameFrames are the flame's frames, drawn by hand. Digits are heat, from
-// 1 (deep red edge) to 5 (white-hot core); "." is empty. The body stays
-// put, round at the base, while the tip sways.
+// flameFrames are the flame's frames, drawn by hand: at five pixels tall
+// a computed shape looks lumpy once the font is large. Digits are heat,
+// from 1 (deep red edge) to 5 (white-hot core); "a" is a darker edge pixel
+// that rounds off the base; "." is empty. Each frame keeps two rules: the
+// bottom row is as wide as the row above it (a lit pixel alone in the top
+// half of a cell under another shows a stripe, see fillStripes), and the
+// tip sways while the body stays put.
 var flameFrames = [][flameH]string{
 	{
-		"..1..",
-		".121.",
-		"12321",
-		"23432",
-		".343.",
+		"...1...",
+		"..121..",
+		".12321.",
+		".23432.",
+		".a343a.",
 	},
 	{
-		".1...",
-		".21..",
-		"12321",
-		"23432",
-		".353.",
+		"..1....",
+		"..21...",
+		".12321.",
+		".23432.",
+		".a353a.",
 	},
 	{
-		"..1..",
-		".121.",
-		"13321",
-		"23542",
-		".343.",
+		"...1...",
+		"..121..",
+		".13321.",
+		".23542.",
+		".a343a.",
 	},
 	{
-		"...1.",
-		"..12.",
-		"12331",
-		"23432",
-		".353.",
+		"....1..",
+		"...12..",
+		".12331.",
+		".23432.",
+		".a353a.",
 	},
 	{
-		".1.1.",
-		".121.",
-		"12321",
-		"24532",
-		".343.",
+		"..1.1..",
+		"..121..",
+		".12321.",
+		".24532.",
+		".a343a.",
 	},
 }
 
@@ -146,21 +153,33 @@ var flameOrder = []int{0, 1, 0, 2, 3, 0, 4, 0, 2, 1, 3, 4}
 const flameStep = 0.18
 
 // flame draws the flame at time t (seconds) into px, at column x0, level
-// with the word. The tip sways between frames and the heat flickers.
-func flame(px [][]pixel, x0 int, t float64) {
+// with the word. The tip sways between frames and the heat flickers. On
+// dark terminals (halo) the base's edge pixels fade towards the dark.
+func flame(px [][]pixel, x0 int, t float64, halo bool) {
 	i := int(math.Floor(t/flameStep)) % len(flameOrder)
 	if i < 0 {
 		i += len(flameOrder)
 	}
-	for y, row := range flameFrames[flameOrder[i]] {
+	f := flameFrames[flameOrder[i]]
+	edge := fireStops[0]
+	if halo {
+		edge = mix(fireStops[0], emberHalo, 0.5)
+	}
+	for y, row := range f {
 		for x, ch := range row {
-			if ch < '1' || ch > '5' {
+			var c rgb
+			switch {
+			case ch == 'a':
+				c = edge
+			case ch >= '1' && ch <= '5':
+				h := float64(ch-'1') / 4
+				// Each pixel brightens and dims at its own pace.
+				h += 0.06 * math.Sin(t*5.3+float64(x)*1.7+float64(y)*2.3)
+				c = gradient(fireStops, h)
+			default:
 				continue
 			}
-			h := float64(ch-'1') / 4
-			// Each pixel brightens and dims at its own pace.
-			h += 0.06 * math.Sin(t*5.3+float64(x)*1.7+float64(y)*2.3)
-			px[flameTop+y][x0+x] = pixel{c: gradient(fireStops, h), set: true}
+			px[flameTop+y][x0+x] = pixel{c: c, set: true}
 		}
 	}
 }
@@ -195,13 +214,34 @@ var (
 	cellStyles   = map[string]lipgloss.Style{}
 )
 
-// block is one pixel: blank columns in its colour, or plain blanks.
-func block(p pixel) string {
-	blank := strings.Repeat(" ", pxCols)
-	if !p.set {
-		return blank
+func cell(top, bottom pixel) string {
+	switch {
+	case !top.set && !bottom.set:
+		return " "
+	case top.set && !bottom.set:
+		return styleFor(top.c.String(), "").Render("▀")
+	case !top.set && bottom.set:
+		return styleFor(bottom.c.String(), "").Render("▄")
 	}
-	return styleFor("", p.c.String()).Render(blank)
+	// The cell background fills the whole cell, line spacing included,
+	// while a half block covers only its half of the glyph. So the top
+	// pixel goes in the background: the spacing above it takes its colour
+	// rather than showing as a stripe.
+	return styleFor(bottom.c.String(), top.c.String()).Render("▄")
+}
+
+// fillStripes fills the pixel under any lit pixel that sits alone in the
+// top half of a cell below another lit pixel. Such a cell has no
+// background, so on terminals with extra line spacing the empty spacing
+// at the top of the cell shows as a stripe between the two lit pixels.
+func fillStripes(px [][]pixel) {
+	for y := 2; y+1 < len(px); y += 2 {
+		for x := range px[y] {
+			if px[y][x].set && px[y-1][x].set && !px[y+1][x].set {
+				px[y+1][x] = px[y][x]
+			}
+		}
+	}
 }
 
 func styleFor(fg, bg string) lipgloss.Style {
@@ -211,10 +251,7 @@ func styleFor(fg, bg string) lipgloss.Style {
 	if s, ok := cellStyles[key]; ok {
 		return s
 	}
-	s := lipgloss.NewStyle()
-	if fg != "" {
-		s = s.Foreground(lipgloss.Color(fg))
-	}
+	s := lipgloss.NewStyle().Foreground(lipgloss.Color(fg))
 	if bg != "" {
 		s = s.Background(lipgloss.Color(bg))
 	}
@@ -227,43 +264,44 @@ func styleFor(fg, bg string) lipgloss.Style {
 
 // logoLines renders the logo: the flame drawn at time flameT and the word
 // at wordT. A part that's off is left out; with both off it returns nil.
-func logoLines(flameT, wordT float64, withFlame, withWord bool) []string {
+func logoLines(flameT, wordT float64, withFlame, withWord, halo bool) []string {
 	if !withFlame && !withWord {
 		return nil
 	}
-	px := logoPixels(flameT, wordT, withFlame, withWord)
-	lines := make([]string, len(px))
-	for y, row := range px {
+	px := logoPixels(flameT, wordT, withFlame, withWord, halo)
+	lines := make([]string, headerRows)
+	for r := 0; r < headerRows; r++ {
 		var b strings.Builder
-		b.WriteString(" ")
-		for _, p := range row {
-			b.WriteString(block(p))
+		for x := range px[2*r] {
+			b.WriteString(cell(px[2*r][x], px[2*r+1][x]))
 		}
-		lines[y] = b.String()
+		lines[r] = b.String()
 	}
 	return lines
 }
 
-// logoPixels draws the logo as pixels.
-func logoPixels(flameT, wordT float64, withFlame, withWord bool) [][]pixel {
-	w, wordX := 0, 0
+// logoPixels draws the logo as pixels, ready to be put into cells.
+func logoPixels(flameT, wordT float64, withFlame, withWord, halo bool) [][]pixel {
+	// One pixel of margin each side, for the flame's halo.
+	w, wordX := 1, 1
 	if withFlame {
-		w = flameW
-		wordX = flameW + logoGap
+		w = flameW + 2
+		wordX = 1 + flameW + logoGap
 	}
 	if withWord {
-		w = wordX + len(wordMask[0])
+		w = wordX + len(wordMask[0]) + 1
 	}
 	px := make([][]pixel, logoPxH)
 	for y := range px {
 		px[y] = make([]pixel, w)
 	}
 	if withFlame {
-		flame(px, 0, flameT)
+		flame(px, 1, flameT, halo)
 	}
 	if withWord {
 		word(px, wordX, wordT)
 	}
+	fillStripes(px)
 	return px
 }
 
