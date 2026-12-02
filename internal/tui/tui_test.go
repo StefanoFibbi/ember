@@ -187,3 +187,23 @@ func TestHeaderKeepsHelpAndQuit(t *testing.T) {
 		t.Error("esc should close help")
 	}
 }
+
+func TestUpdateNotice(t *testing.T) {
+	t.Setenv("EMBER_HOME", t.TempDir())
+	note := "ember v9.9.9 is out (you have 0.1.0). To upgrade: brew upgrade ember"
+	m := New(nil, Actions{CheckUpdate: func() string { return note }})
+	m.width, m.height = 120, 40
+	cmd := m.checkUpdate()
+	if cmd == nil {
+		t.Fatal("no update check on start")
+	}
+	out, _ := m.Update(cmd())
+	m = out.(Model)
+	if !strings.Contains(m.listView(), "brew upgrade ember") {
+		t.Errorf("the session list doesn't show the update notice:\n%s", m.listView())
+	}
+	m.cfg.NoUpdateCheck = true
+	if m.checkUpdate() != nil {
+		t.Error("checks for updates although no_update_check is set")
+	}
+}

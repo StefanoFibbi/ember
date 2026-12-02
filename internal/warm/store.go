@@ -32,6 +32,9 @@ type Config struct {
 	KeepWarmAfterQuit bool `json:"keep_warm_after_quit"`
 	// StillLogo stops the logo's animation.
 	StillLogo bool `json:"still_logo,omitempty"`
+	// NoUpdateCheck stops ember from asking GitHub for a newer release
+	// when it starts.
+	NoUpdateCheck bool `json:"no_update_check,omitempty"`
 	// SetupDone is set once you finish the first-run setup in ember.
 	SetupDone bool `json:"setup_done"`
 	// Claude is the path to the claude binary (found on PATH when empty).

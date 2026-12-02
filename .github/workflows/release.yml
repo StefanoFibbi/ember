@@ -1,0 +1,29 @@
+name: release
+# Runs only when a version tag is pushed (git tag v0.1.0 && git push origin v0.1.0).
+# It tests, builds ember for macOS, Linux and Windows, publishes a GitHub
+# release with the archives, .deb and .rpm packages, and updates the
+# Homebrew cask and Scoop manifest in StefanoFibbi/homebrew-tap.
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write # create the release on this repository
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # GoReleaser writes the changelog from the git history
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: goreleaser/goreleaser-action@v6
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # A token that can push to StefanoFibbi/homebrew-tap (see README, "Releasing").
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}

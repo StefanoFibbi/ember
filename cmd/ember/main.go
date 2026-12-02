@@ -14,6 +14,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
 	"text/tabwriter"
 	"time"
@@ -26,6 +27,7 @@ import (
 	"github.com/StefanoFibbi/ember/internal/service"
 	"github.com/StefanoFibbi/ember/internal/transcript"
 	"github.com/StefanoFibbi/ember/internal/tui"
+	"github.com/StefanoFibbi/ember/internal/update"
 	"github.com/StefanoFibbi/ember/internal/warm"
 )
 
@@ -45,12 +47,15 @@ Usage:
   ember service status          show whether the background warmer runs
   ember cost [--json] [--days N]  what keeping caches warm cost and saved (also --cost-report)
   ember config                  show settings and where to change them
+  ember update                  check whether a newer ember is out, and how to get it
   ember install | uninstall     add or remove ember's hooks in ~/.claude/settings.json
   ember -h | --help             this help
   ember --version
 
 Options for ember and ember ls:
-  --days N   include sessions active in the last N days (default 7)
+  --days N            include sessions active in the last N days (default 7)
+  --no-update-check   don't ask GitHub for a newer release on start (also: no_update_check
+                      in config.json, or EMBER_NO_UPDATE_CHECK=1)
 
 Keys in the terminal UI (the header shows the ones that work on each screen):
   up/down, j/k   move            enter   open a session or sub-agent
@@ -120,6 +125,8 @@ func main() {
 		err = runCost(args)
 	case "config":
 		err = runConfig()
+	case "update", "check-update":
+		err = runUpdate()
 	case "hook":
 		// Called by Claude Code. Never fail: a hook error must not disturb a session.
 		_ = events.Record(os.Stdin)
@@ -147,16 +154,51 @@ func monitorFlags(name string, args []string) (*monitor.Monitor, *flag.FlagSet, 
 	fs.Usage = func() {} // main prints ember's own help
 	days := fs.Int("days", 7, "include sessions active in the last N days")
 	asJSON := fs.Bool("json", false, "print JSON")
+	fs.Bool("no-update-check", false, "don't check for a newer release")
 	if err := fs.Parse(args); err != nil {
 		return nil, nil, nil, err
 	}
 	return monitor.New(monitor.Options{MaxAge: time.Duration(*days) * 24 * time.Hour}), fs, asJSON, nil
 }
 
+// updateNotice checks for a newer release and returns the line the session
+// list shows, or "" when ember is up to date or the check failed.
+func updateNotice() string {
+	r, err := update.Check(context.Background(), version)
+	if err != nil || !r.Newer() {
+		return ""
+	}
+	bin, _ := emberBinary()
+	return fmt.Sprintf("ember %s is out (you have %s). To upgrade: %s", r.Latest, version, update.HowToUpgrade(bin, r.URL))
+}
+
+func runUpdate() error {
+	if !update.IsRelease(version) {
+		fmt.Printf("This ember was built from source (version %q), so it can't tell whether it's out of date.\n", version)
+		fmt.Println("Releases: https://github.com/" + update.Repo + "/releases")
+		return nil
+	}
+	r, err := update.Check(context.Background(), version)
+	if err != nil {
+		return fmt.Errorf("couldn't reach GitHub: %w", err)
+	}
+	if !r.Newer() {
+		fmt.Printf("ember %s is the latest release.\n", version)
+		return nil
+	}
+	bin, _ := emberBinary()
+	fmt.Printf("ember %s is out (you have %s).\nTo upgrade: %s\nWhat's new: %s\n", r.Latest, version, update.HowToUpgrade(bin, r.URL), r.URL)
+	return nil
+}
+
 func runTUI(args []string, setup bool) error {
-	mon, _, _, err := monitorFlags("ember", args)
+	mon, fs, _, err := monitorFlags("ember", args)
 	if err != nil {
 		return err
+	}
+	checkUpdates := !update.Disabled() && update.IsRelease(version)
+	if f := fs.Lookup("no-update-check"); f != nil && f.Value.String() == "true" {
+		checkUpdates = false
 	}
 	settings := hooks.SettingsPath()
 	tui.InitMarkdown()
@@ -187,6 +229,9 @@ func runTUI(args []string, setup bool) error {
 			}
 			return uninstallService()
 		},
+	}
+	if checkUpdates {
+		act.CheckUpdate = updateNotice
 	}
 	model := tui.New(mon, act)
 	if cfg, _ := warm.LoadConfig(); !cfg.SetupDone || setup {
@@ -265,12 +310,9 @@ func runList(args []string) error {
 }
 
 func runInstall() error {
-	bin, err := os.Executable()
+	bin, err := emberBinary()
 	if err != nil {
 		return err
-	}
-	if resolved, err := filepath.EvalSymlinks(bin); err == nil {
-		bin = resolved
 	}
 	path := hooks.SettingsPath()
 	backup, err := hooks.Install(path, bin)
@@ -476,6 +518,7 @@ func runConfig() error {
 	fmt.Println("min_read_share: a ping that reads less than this share from the cache stops warming.")
 	fmt.Println("stop_on_exit: stop warming when the Claude Code process for the session exits.")
 	fmt.Println("keep_warm_after_quit: keep sessions warm after you close ember (default false: closing ember stops all warming).")
+	fmt.Println("no_update_check: don't ask GitHub for a newer ember when it starts (default false: ember checks, in the background).")
 	if !hooks.IdleCompactionOff(hooks.SettingsPath()) {
 		fmt.Println("\nTip: Claude Code compacts long conversations after about an hour idle. Add \"idleCompaction\": false to ~/.claude/settings.json so warmed sessions keep their full history.")
 	}
@@ -629,16 +672,44 @@ func signedUSD(v float64) string {
 	return fmt.Sprintf("+$%.2f", v)
 }
 
-// emberBinary is the path of the running ember binary, symlinks resolved.
+// emberBinary is the path of the running ember binary, symlinks resolved,
+// for hooks and the background service to run. A package manager keeps
+// each version in its own folder and deletes it on upgrade, so for those
+// it returns the stable link the package manager puts on PATH instead.
 func emberBinary() (string, error) {
 	bin, err := os.Executable()
 	if err != nil {
 		return "", err
 	}
+	resolved := bin
 	if r, err := filepath.EvalSymlinks(bin); err == nil {
-		bin = r
+		resolved = r
 	}
-	return bin, nil
+	return stableBinary(bin, resolved, exec.LookPath), nil
+}
+
+// stableBinary picks the path that survives upgrades: see emberBinary.
+func stableBinary(bin, resolved string, lookPath func(string) (string, error)) string {
+	slash := strings.ReplaceAll(resolved, `\`, "/")
+	versioned := strings.Contains(slash, "/Caskroom/") || strings.Contains(slash, "/Cellar/")
+	if !versioned {
+		// Scoop: ...\scoop\apps\ember\<version>\ember.exe -> ...\current\ember.exe
+		parts := strings.Split(slash, "/")
+		if n := len(parts); n >= 5 && strings.EqualFold(parts[n-5], "scoop") && strings.EqualFold(parts[n-4], "apps") && parts[n-2] != "current" {
+			parts[n-2] = "current"
+			return filepath.FromSlash(strings.Join(parts, "/"))
+		}
+		return resolved
+	}
+	if p, err := lookPath("ember"); err == nil {
+		if r, err := filepath.EvalSymlinks(p); err == nil && r == resolved {
+			return p
+		}
+	}
+	if bin != resolved {
+		return bin
+	}
+	return resolved
 }
 
 // installService installs and starts the background warmer.
