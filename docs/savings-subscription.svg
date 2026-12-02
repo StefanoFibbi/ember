@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 400" width="760" height="400" role="img" aria-label="Cost of coming back after a break: 1-hour cache">
+<title>Cost of coming back after a break: 1-hour cache</title>
+<style>
+.bg{fill:#ffffff}.t1{fill:#1f2328}.t2{fill:#59636e}.grid{stroke:#d1d9e0}.axis{stroke:#818b98}
+.s1{stroke:#257de0}.f1{fill:#257de0}.s2{stroke:#f47230}.f2{fill:#f47230}.ring{stroke:#ffffff}
+text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif}
+@media (prefers-color-scheme:dark){
+.bg{fill:#0d1117}.t1{fill:#f0f6fc}.t2{fill:#9198a1}.grid{stroke:#3d444d}.axis{stroke:#656c76}
+.s1{stroke:#338ced}.f1{fill:#338ced}.s2{stroke:#e76624}.f2{fill:#e76624}.ring{stroke:#0d1117}
+}
+</style>
+<rect class="bg" width="760" height="400" rx="8"/>
+<text class="t1" x="24" y="30" font-size="17" font-weight="600">Cost of coming back after a break: 1-hour cache</text>
+<text class="t2" x="24" y="52" font-size="13">Claude subscription, or an API key with a 1h TTL. 100k-token session on Opus 5.5, API list prices.</text>
+<rect class="f2" x="24" y="64" width="12" height="12" rx="2"/>
+<text class="t2" x="42" y="74" font-size="13">Without ember</text>
+<rect class="f1" x="160" y="64" width="12" height="12" rx="2"/>
+<text class="t2" x="178" y="74" font-size="13">With ember</text>
+<line class="grid" x1="64.0" x2="736.0" y1="348.0" y2="348.0" stroke-width="1"/>
+<text class="t2" x="56.0" y="352.0" font-size="12" text-anchor="end">$0</text>
+<line class="grid" x1="64.0" x2="736.0" y1="286.0" y2="286.0" stroke-width="1"/>
+<text class="t2" x="56.0" y="290.0" font-size="12" text-anchor="end">$0.25</text>
+<line class="grid" x1="64.0" x2="736.0" y1="224.0" y2="224.0" stroke-width="1"/>
+<text class="t2" x="56.0" y="228.0" font-size="12" text-anchor="end">$0.50</text>
+<line class="grid" x1="64.0" x2="736.0" y1="162.0" y2="162.0" stroke-width="1"/>
+<text class="t2" x="56.0" y="166.0" font-size="12" text-anchor="end">$0.75</text>
+<line class="grid" x1="64.0" x2="736.0" y1="100.0" y2="100.0" stroke-width="1"/>
+<text class="t2" x="56.0" y="104.0" font-size="12" text-anchor="end">$1</text>
+<text class="t2" x="64.0" y="368.0" font-size="12" text-anchor="middle">0m</text>
+<text class="t2" x="148.0" y="368.0" font-size="12" text-anchor="middle">30m</text>
+<text class="t2" x="232.0" y="368.0" font-size="12" text-anchor="middle">1h</text>
+<text class="t2" x="316.0" y="368.0" font-size="12" text-anchor="middle">1h30m</text>
+<text class="t2" x="400.0" y="368.0" font-size="12" text-anchor="middle">2h</text>
+<text class="t2" x="484.0" y="368.0" font-size="12" text-anchor="middle">2h30m</text>
+<text class="t2" x="568.0" y="368.0" font-size="12" text-anchor="middle">3h</text>
+<text class="t2" x="652.0" y="368.0" font-size="12" text-anchor="middle">3h30m</text>
+<text class="t2" x="736.0" y="368.0" font-size="12" text-anchor="middle">4h</text>
+<text class="t2" x="400.0" y="390.0" font-size="12" text-anchor="middle">Length of the break</text>
+<path class="s2" fill="none" stroke-width="2.5" stroke-linejoin="round" d="M64.0 348.0 H232.0 V154.6 H736.0"/>
+<path class="s1" fill="none" stroke-width="2.5" stroke-linejoin="round" d="M64.0 348.0 H231.5 V342.3 H399.1 V336.7 H566.6 V331.0 H734.1 V325.4 H736.0"/>
+<text class="t1" x="732.0" y="146.6" font-size="12" text-anchor="end">Rebuild: $0.78</text>
+<text class="t1" x="732.0" y="317.4" font-size="12" text-anchor="end">4 pings: $0.09</text>
+<line class="axis" x1="64.0" x2="736.0" y1="348.0" y2="348.0" stroke-width="1"/>
+</svg>
