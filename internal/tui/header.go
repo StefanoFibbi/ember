@@ -40,7 +40,7 @@ func (m Model) logo(withWord bool) []string {
 		return lines
 	}
 	t := partTime(m.cfg.Logo, m.animT)
-	return logoLines(t, t, showFlame, showWord, darkBackground())
+	return logoLines(t, t, showFlame, showWord)
 }
 
 // stillT is the fixed, good-looking frame a still logo is drawn at.
