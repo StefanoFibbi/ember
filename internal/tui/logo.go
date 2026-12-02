@@ -9,8 +9,8 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-// The logo is pixel art made of whole cells: each pixel is two blank
-// columns of one row, painted with a background colour. Half blocks would
+// The logo is pixel art made of whole cells: each pixel is one blank
+// cell, painted with a background colour. Half blocks would
 // fit two pixels in a cell, but on terminals with extra line spacing the
 // background fills the spacing and a block glyph doesn't, so the two halves
 // come out different heights and shapes look off. A background fills the
@@ -20,10 +20,10 @@ import (
 
 const (
 	logoPxH = headerRows // pixel rows: one per header row
-	pxCols  = 2          // columns per pixel, so pixels come out about square
-	flameW  = 5
+	pxCols  = 1          // columns per pixel: pixels are tall, the logo narrow
+	flameW  = 7
 	flameH  = 5 // pixel rows, the same as the letters
-	logoGap = 1 // pixels between flame and word
+	logoGap = 2 // pixels between flame and word
 )
 
 type rgb struct{ r, g, b float64 }
@@ -62,12 +62,15 @@ var (
 	hotWhite  = hex("#fff6d8")
 )
 
-// The word "ember" in block letters, three cells tall. Each half block is
-// two pixels, so the letters become a pixel mask the glow is painted on.
-var blockFont = [3]string{
-	"█▀▀▀ █▄ ▄█ █▀▀▄ █▀▀▀ █▀▀▄",
-	"█▀▀  █ ▀ █ █▀▀▄ █▀▀  █▄▄▀",
-	"▀▀▀▀ ▀   ▀ ▀▀▀  ▀▀▀▀ ▀  ▀",
+// The word "ember" in block letters, one pixel per cell. Pixels are
+// tall, so upright strokes are two pixels wide and level ones one pixel
+// tall, which makes them about the same thickness.
+var wordFont = [5]string{
+	"##### ##...## #####. ##### #####.",
+	"##... ###.### ##..## ##... ##..##",
+	"####. ##.#.## #####. ####. #####.",
+	"##... ##...## ##..## ##... ##.##.",
+	"##### ##...## #####. ##### ##..##",
 }
 
 // wordTop is the pixel row the word starts on. The letters fill the
@@ -77,15 +80,12 @@ const (
 	flameTop = wordTop
 )
 
-// wordMask is the word as pixels, six rows tall.
+// wordMask is the word as pixels.
 var wordMask = func() [][]bool {
-	rows := make([][]bool, 6)
-	for r, line := range blockFont {
+	rows := make([][]bool, len(wordFont))
+	for y, line := range wordFont {
 		for _, ch := range line {
-			top := ch == '█' || ch == '▀'
-			bottom := ch == '█' || ch == '▄'
-			rows[2*r] = append(rows[2*r], top)
-			rows[2*r+1] = append(rows[2*r+1], bottom)
+			rows[y] = append(rows[y], ch == '#')
 		}
 	}
 	return rows
@@ -102,39 +102,39 @@ type pixel struct {
 // put, round at the base, while the tip sways.
 var flameFrames = [][flameH]string{
 	{
-		"..1..",
-		".121.",
-		"12321",
-		"23432",
-		".343.",
+		"...1...",
+		"..121..",
+		".12321.",
+		"1234321",
+		".23532.",
 	},
 	{
-		".1...",
-		".21..",
-		"12321",
-		"23432",
-		".353.",
+		"..1....",
+		"..21...",
+		".12321.",
+		"1234321",
+		".24542.",
 	},
 	{
-		"..1..",
-		".121.",
-		"13321",
-		"23542",
-		".343.",
+		"...1...",
+		"..121..",
+		".13321.",
+		"1235421",
+		".23532.",
 	},
 	{
-		"...1.",
-		"..12.",
-		"12331",
-		"23432",
-		".353.",
+		"....1..",
+		"...12..",
+		".12331.",
+		"1234321",
+		".24542.",
 	},
 	{
-		".1.1.",
-		".121.",
-		"12321",
-		"24532",
-		".343.",
+		"..1.1..",
+		"..121..",
+		".12321.",
+		"1245321",
+		".23532.",
 	},
 }
 
@@ -169,7 +169,7 @@ func flame(px [][]pixel, x0 int, t float64) {
 // with a band of heat sweeping across it.
 func word(px [][]pixel, x0 int, t float64) {
 	w := len(wordMask[0])
-	h := len(wordMask) - 1 // the last row is empty
+	h := len(wordMask)
 	period := 5.0
 	band := math.Mod(t, period)/period*float64(w+24) - 12
 	for y := range wordMask {
