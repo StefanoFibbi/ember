@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"path/filepath"
 	"testing"
 )
 
@@ -19,7 +20,8 @@ func TestStableBinary(t *testing.T) {
 		{`C:/Users/ste/scoop/apps/ember/current/ember.exe`, `C:/Users/ste/scoop/apps/ember/current/ember.exe`, `C:/Users/ste/scoop/apps/ember/current/ember.exe`},
 	}
 	for _, c := range cases {
-		if got := stableBinary(c.bin, c.resolved, noPath); got != c.want {
+		// Compare with forward slashes: on Windows the result uses backslashes.
+		if got := filepath.ToSlash(stableBinary(c.bin, c.resolved, noPath)); got != c.want {
 			t.Errorf("stableBinary(%q, %q) = %q, want %q", c.bin, c.resolved, got, c.want)
 		}
 	}
