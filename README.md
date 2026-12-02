@@ -263,6 +263,7 @@ The header shows how many sessions need you, whether the warmer and live status 
 | `s` / `?` | settings / help | settings / help | help (`?`) |
 | `r` | refresh | | |
 | `a` | show or hide old sessions | | |
+| `u` | update ember, when a newer version is out | | |
 | `q` | quit | quit | quit |
 
 ### States
@@ -396,7 +397,7 @@ The charts and these numbers come from [`tools/savingscharts`](tools/savingschar
 | `ember service install` / `uninstall` / `status` | Run the warmer in the background, starting at login (macOS and Windows) |
 | `ember cost [--json] [--days N]` | The cost report. Also `ember --cost-report` |
 | `ember config` | Show the settings and where they live |
-| `ember update` | Check whether a newer ember is out, and how to get it |
+| `ember update [--check] [-y]` | Update ember to the latest release. `--check` only checks; `-y` doesn't ask first |
 | `ember install` / `ember uninstall` | Add or remove the live status hooks |
 | `ember -h`, `ember --help` | Help: commands, keys, states and columns |
 | `ember --version` | The version |
@@ -433,29 +434,35 @@ Files ember writes, all in `~/.ember`: `config.json` (settings), `warm.json` (wh
 
 ## Updating
 
-Each time it starts, ember asks GitHub whether a newer release is out. The check runs in the background with a 3-second limit, so it never slows ember down or fails when you're offline, and it sends nothing about you or your sessions. When there is one, the session list shows a line like:
+Each time it starts, ember asks GitHub whether a newer release is out. The check runs in the background with a 3-second limit, so it never slows ember down or fails when you're offline, and it sends nothing about you or your sessions. When there is one, the session list shows:
 
 ```
-ember v0.3.0 is out (you have 0.2.0). To upgrade: brew upgrade ember
+ember v0.3.0 is out (you have 0.2.0). Press u to update.
 ```
 
-`ember update` does the same check on demand. Turn it off in the settings (`s`, **Check for updates**), with `"no_update_check": true` in `~/.ember/config.json`, or with `EMBER_NO_UPDATE_CHECK=1`.
+**From the session list:** press `u`, then `y`. ember closes, updates, restarts the background warmer and opens again. Sessions you keep warm stay warm.
 
-| Installed with | Upgrade |
+**From the command line:**
+
+```bash
+ember update            # asks, then updates
+ember update -y         # updates without asking
+ember update --check    # only checks
+```
+
+ember updates itself the way you installed it:
+
+| Installed with | What `ember update` does |
 | --- | --- |
-| Homebrew | `brew upgrade ember` |
-| Scoop | `scoop update ember` |
-| .deb / .rpm | Download the new package and install it the same way |
-| Archive | Replace the `ember` file with the new one |
-| Source | `git pull && go install ./cmd/ember` |
+| Homebrew | Runs `brew upgrade stefanofibbi/tap/ember` |
+| Scoop | Runs `scoop update ember` in a new window, once ember has closed (Scoop can't replace a program that is running) |
+| A downloaded archive | Downloads the new release for your platform, checks it against `checksums.txt` and replaces the `ember` file. If the folder needs admin rights, run it with `sudo` |
+| .deb / .rpm | Can't update itself: download the new package and install it the same way |
+| Built from source | Can't tell its version: `git pull && go install ./cmd/ember` |
 
-Then restart the background warmer so it runs the new version:
+Afterwards ember restarts the background warmer (macOS and Windows) so it runs the new version. With the systemd warmer on Linux, run `systemctl --user restart ember-warmer`.
 
-| Platform | Restart |
-| --- | --- |
-| macOS | `ember service install` |
-| Linux (systemd) | `systemctl --user restart ember-warmer` |
-| Windows | Windows can't replace a program that is running, so stop the warmer first: `ember service uninstall`, then upgrade, then `ember service install` |
+Turn the check off in the settings (`s`, **Check for updates**), with `"no_update_check": true` in `~/.ember/config.json`, or with `EMBER_NO_UPDATE_CHECK=1`.
 
 ember's hooks and background warmer point at Homebrew's or Scoop's stable link to ember, not at the versioned folder, so they keep working after an upgrade. If you set them up with an ember built from source and then switch to Homebrew or Scoop, turn **Live status** and **Background warmer** off and on again in the settings once.
 

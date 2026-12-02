@@ -38,31 +38,36 @@ type Model struct {
 	warmList map[string]warm.Entry
 	warmer   bool // background warmer is running
 	flash    string
-	// updateNote says a newer ember is out, and how to get it.
-	updateNote string
-	picking    string // session id while choosing how long to keep it warm
-	act        Actions
-	setup      bool // first-run setup is showing
-	prevView   view
-	setRow     int
-	helpFrom   view      // the screen help was opened from
-	animT      float64   // logo animation time, in seconds
-	started    time.Time // when the UI started
-	pickIdx    int       // highlighted option in warm.Durations
-	cfg        warm.Config
-	sessions   []*monitor.Session // the sessions listed
-	all        []*monitor.Session // every session scanned, hidden ones included
-	hidden     int                // sessions left out of the list as too old
-	showOld    bool               // a: list hidden sessions too
-	err        error
-	cursor     int
-	view       view
-	open       string // session id shown in detail views
-	agentIdx   int
-	vp         viewport.Model
-	width      int
-	height     int
-	lastScan   time.Time
+	// update is a newer ember release, if one is out.
+	update UpdateInfo
+	// confirmUpdate is true while asking whether to update now.
+	confirmUpdate bool
+	// wantsUpdate is set when you chose to update: ember quits, updates and
+	// starts again.
+	wantsUpdate bool
+	picking     string // session id while choosing how long to keep it warm
+	act         Actions
+	setup       bool // first-run setup is showing
+	prevView    view
+	setRow      int
+	helpFrom    view      // the screen help was opened from
+	animT       float64   // logo animation time, in seconds
+	started     time.Time // when the UI started
+	pickIdx     int       // highlighted option in warm.Durations
+	cfg         warm.Config
+	sessions    []*monitor.Session // the sessions listed
+	all         []*monitor.Session // every session scanned, hidden ones included
+	hidden      int                // sessions left out of the list as too old
+	showOld     bool               // a: list hidden sessions too
+	err         error
+	cursor      int
+	view        view
+	open        string // session id shown in detail views
+	agentIdx    int
+	vp          viewport.Model
+	width       int
+	height      int
+	lastScan    time.Time
 }
 
 // New returns the initial model.
@@ -108,11 +113,14 @@ func tick() tea.Cmd {
 	return tea.Tick(refreshEvery, func(t time.Time) tea.Msg { return tickMsg(t) })
 }
 
+// WantsUpdate reports whether ember quit because you chose to update it.
+func (m Model) WantsUpdate() bool { return m.wantsUpdate }
+
 // Init starts the first scan and the refresh timer.
 func (m Model) Init() tea.Cmd { return tea.Batch(m.scan(), tick(), frame(), m.checkUpdate()) }
 
 // updateMsg carries the result of the startup update check.
-type updateMsg string
+type updateMsg UpdateInfo
 
 // checkUpdate asks for a newer release in the background, once, when ember
 // starts. It never blocks the UI.
@@ -135,7 +143,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(m.scan(), tick())
 	case updateMsg:
 		if !m.cfg.NoUpdateCheck {
-			m.updateNote = string(msg)
+			m.update = UpdateInfo(msg)
 		}
 	case frameMsg:
 		if !m.animated() {
@@ -196,9 +204,22 @@ func (m Model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.picking != "" {
 		return m.pickKey(k)
 	}
+	if m.confirmUpdate {
+		m.confirmUpdate = false
+		if k.String() == "y" || k.String() == "Y" {
+			m.wantsUpdate = true
+			return m, tea.Quit
+		}
+		return m, nil
+	}
 	switch k.String() {
 	case "ctrl+c", "q":
 		return m, tea.Quit
+	case "u":
+		if m.update.CanUpgrade && m.view == listView {
+			m.confirmUpdate = true
+		}
+		return m, nil
 	case "r":
 		return m, m.scan()
 	case "s":
@@ -527,8 +548,11 @@ func (m Model) View() string {
 func (m Model) listView() string {
 	var b strings.Builder
 	now := time.Now()
-	if m.updateNote != "" {
-		b.WriteString(heading.Render(clip(m.updateNote, max(20, m.width-1))) + "\n")
+	switch {
+	case m.confirmUpdate:
+		b.WriteString(heading.Render(clip(fmt.Sprintf("Update ember to %s now? ember closes, updates and opens again; warming carries on. y: update, any other key: cancel", m.update.Latest), max(20, m.width-1))) + "\n")
+	case m.update.Note != "":
+		b.WriteString(heading.Render(clip(m.update.Note, max(20, m.width-1))) + "\n")
 	}
 	if !m.hooksOK {
 		b.WriteString(warnSt.Render(clip("Live status is off: press s and turn it on, so approvals and finished turns show up right away.", max(20, m.width-1))) + "\n")

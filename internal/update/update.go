@@ -192,24 +192,3 @@ func parse(v string) (semver, bool) {
 	}
 	return s, true
 }
-
-// HowToUpgrade is the command (or page) that upgrades ember, judged from
-// where the running binary lives.
-func HowToUpgrade(exe, url string) string {
-	p := strings.ReplaceAll(exe, `\`, "/")
-	switch {
-	case strings.Contains(p, "/Caskroom/"), strings.Contains(p, "/Cellar/"), strings.Contains(p, "/homebrew/"), strings.Contains(p, "/linuxbrew/"):
-		return "brew upgrade ember"
-	case strings.Contains(strings.ToLower(p), "/scoop/"):
-		return "scoop update ember"
-	case strings.Contains(p, "/go/bin/"):
-		return "go install github.com/" + Repo + "/cmd/ember@latest"
-	}
-	if url == "" {
-		url = "https://github.com/" + Repo + "/releases/latest"
-	}
-	if strings.HasPrefix(p, "/usr/bin/") {
-		return "get the new .deb or .rpm from " + url
-	}
-	return "download it from " + url
-}

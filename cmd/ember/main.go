@@ -47,7 +47,7 @@ Usage:
   ember service status          show whether the background warmer runs
   ember cost [--json] [--days N]  what keeping caches warm cost and saved (also --cost-report)
   ember config                  show settings and where to change them
-  ember update                  check whether a newer ember is out, and how to get it
+  ember update [--check] [-y]   update ember to the latest release (--check: only check; -y: don't ask)
   ember install | uninstall     add or remove ember's hooks in ~/.claude/settings.json
   ember -h | --help             this help
   ember --version
@@ -61,6 +61,7 @@ Keys in the terminal UI (the header shows the ones that work on each screen):
   up/down, j/k   move            enter   open a session or sub-agent
   w              keep warm on/off (left/right picks for how long, enter confirms)
   s              settings        ?       help: keys, states and columns
+  u              update ember (when the list says a newer version is out)
   esc            back            r       refresh
   a              show or hide sessions idle for longer than hide_after (default 3d)
   q              quit (stops all warming unless keep_warm_after_quit is set)
@@ -126,8 +127,8 @@ func main() {
 		err = runCost(args)
 	case "config":
 		err = runConfig()
-	case "update", "check-update":
-		err = runUpdate()
+	case "update", "upgrade", "check-update":
+		err = runUpdate(args)
 	case "hook":
 		// Called by Claude Code. Never fail: a hook error must not disturb a session.
 		_ = events.Record(os.Stdin)
@@ -160,36 +161,6 @@ func monitorFlags(name string, args []string) (*monitor.Monitor, *flag.FlagSet, 
 		return nil, nil, nil, err
 	}
 	return monitor.New(monitor.Options{MaxAge: time.Duration(*days) * 24 * time.Hour}), fs, asJSON, nil
-}
-
-// updateNotice checks for a newer release and returns the line the session
-// list shows, or "" when ember is up to date or the check failed.
-func updateNotice() string {
-	r, err := update.Check(context.Background(), version)
-	if err != nil || !r.Newer() {
-		return ""
-	}
-	bin, _ := emberBinary()
-	return fmt.Sprintf("ember %s is out (you have %s). To upgrade: %s", r.Latest, version, update.HowToUpgrade(bin, r.URL))
-}
-
-func runUpdate() error {
-	if !update.IsRelease(version) {
-		fmt.Printf("This ember was built from source (version %q), so it can't tell whether it's out of date.\n", version)
-		fmt.Println("Releases: https://github.com/" + update.Repo + "/releases")
-		return nil
-	}
-	r, err := update.Check(context.Background(), version)
-	if err != nil {
-		return fmt.Errorf("couldn't reach GitHub: %w", err)
-	}
-	if !r.Newer() {
-		fmt.Printf("ember %s is the latest release.\n", version)
-		return nil
-	}
-	bin, _ := emberBinary()
-	fmt.Printf("ember %s is out (you have %s).\nTo upgrade: %s\nWhat's new: %s\n", r.Latest, version, update.HowToUpgrade(bin, r.URL), r.URL)
-	return nil
 }
 
 func runTUI(args []string, setup bool) error {
@@ -232,7 +203,7 @@ func runTUI(args []string, setup bool) error {
 		},
 	}
 	if checkUpdates {
-		act.CheckUpdate = updateNotice
+		act.CheckUpdate = updateInfo
 	}
 	model := tui.New(mon, act)
 	if cfg, _ := warm.LoadConfig(); !cfg.SetupDone || setup {
@@ -248,9 +219,17 @@ func runTUI(args []string, setup bool) error {
 			p.Quit()
 		}
 	}()
-	_, err = p.Run()
+	final, err := p.Run()
 	signal.Stop(hup)
 	close(hup)
+	if fm, ok := final.(tui.Model); ok && err == nil && fm.WantsUpdate() {
+		// Warming carries on: the updated ember opens straight away.
+		uerr := upgradeNow(true)
+		if uerr == nil {
+			return nil
+		}
+		fmt.Fprintln(os.Stderr, "ember: update failed:", uerr)
+	}
 	if cfg, _ := warm.LoadConfig(); !cfg.KeepWarmAfterQuit {
 		if n, serr := (&warm.Store{}).DisableAll("ember was closed"); serr != nil {
 			fmt.Fprintln(os.Stderr, "ember: couldn't stop warming:", serr)
@@ -705,8 +684,13 @@ func stableBinary(bin, resolved string, lookPath func(string) (string, error)) s
 		return resolved
 	}
 	if p, err := lookPath("ember"); err == nil {
-		if r, err := filepath.EvalSymlinks(p); err == nil && r == resolved {
-			return p
+		// The link on PATH, if it leads into the package manager's
+		// versioned folders too (after an upgrade, to the new version).
+		if r, err := filepath.EvalSymlinks(p); err == nil {
+			rs := strings.ReplaceAll(r, `\`, "/")
+			if r == resolved || strings.Contains(rs, "/Caskroom/") || strings.Contains(rs, "/Cellar/") {
+				return p
+			}
 		}
 	}
 	if bin != resolved {
