@@ -1,0 +1,117 @@
+package tui
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/charmbracelet/lipgloss"
+
+	"github.com/StefanoFibbi/ember/internal/monitor"
+)
+
+// hint is one key shown in the header.
+type hint struct{ key, label string }
+
+// keyStyle draws a key as a badge, in the help screen.
+var keyStyle = lipgloss.NewStyle().Bold(true).Background(lipgloss.AdaptiveColor{Light: "130", Dark: "214"}).
+	Foreground(lipgloss.AdaptiveColor{Light: "231", Dark: "16"})
+
+// fit fills the space under the header: body at the top, footer (if any)
+// on the last line, cut to fit.
+func (m Model) fit(body, footer string) string {
+	h := m.height - headerHeight
+	if m.height <= 0 {
+		h = 40
+	}
+	lines := strings.Split(strings.TrimRight(body, "\n"), "\n")
+	room := h
+	if footer != "" {
+		room--
+	}
+	if len(lines) > room {
+		lines = lines[:max(0, room)]
+	}
+	for len(lines) < room {
+		lines = append(lines, "")
+	}
+	if footer != "" {
+		lines = append(lines, footer)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (m Model) quitHint() hint {
+	if n := m.activeWarm(); n > 0 && !m.cfg.KeepWarmAfterQuit {
+		return hint{"q", fmt.Sprintf("quit (stops warming %d session%s)", n, plural(n))}
+	}
+	return hint{"q", "quit"}
+}
+
+// hints returns the keys for the current screen.
+func (m Model) hints() []hint {
+	if m.picking != "" {
+		return []hint{{"←/→", "choose"}, {"enter", "keep warm"}, {"1-5", "pick"}, {"esc", "cancel"}}
+	}
+	switch m.view {
+	case settingsView:
+		if m.setup {
+			return []hint{{"↑/↓", "choose"}, {"←/→", "change"}, {"enter", "on Done to finish"}, {"esc", "finish"}}
+		}
+		return []hint{{"↑/↓", "choose"}, {"←/→", "change"}, {"?", "help"}, {"esc", "back"}}
+	case helpView:
+		return []hint{{"↑/↓", "scroll"}, {"esc", "back"}}
+	case sessionView:
+		return []hint{{"↑/↓", "sub-agent"}, {"enter", "open"}, {"w", "warm on/off"}, {"pgup/pgdn", "scroll"}, {"esc", "back"}, {"s", "settings"}, {"?", "help"}, m.quitHint()}
+	case agentView:
+		return []hint{{"pgup/pgdn", "scroll"}, {"esc", "back"}, {"?", "help"}, m.quitHint()}
+	}
+	return []hint{{"↑/↓", "move"}, {"enter", "details"}, {"w", "keep warm on/off"}, {"s", "settings"}, {"r", "refresh"}, {"?", "help"}, m.quitHint()}
+}
+
+// helpText is the full legend: keys, states and columns.
+func (m Model) helpText() string {
+	var b strings.Builder
+	b.WriteString(heading.Render("ember help") + "\n")
+	row := func(k, v string) {
+		b.WriteString("  " + keyStyle.Render(" "+k+" ") + " " + v + "\n")
+	}
+	b.WriteString("\n" + m.section("Keys: session list") + "\n")
+	row("↑/↓ j/k", "move between sessions")
+	row("enter", "open a session: its prompt, Claude's last message, cache and sub-agents")
+	row("w", "keep the session's cache warm (pick for how long), or stop")
+	row("s", "settings: live status, background warmer, warming defaults")
+	row("r", "refresh now (ember also refreshes every second)")
+	row("?", "this help")
+	row("q", "quit; unless you changed it in settings, this stops all warming")
+	b.WriteString("\n" + m.section("Keys: session and sub-agent pages") + "\n")
+	row("↑/↓", "choose a sub-agent")
+	row("enter", "open the sub-agent's task, tool calls and result")
+	row("pgup/pgdn", "scroll (the mouse wheel works too)")
+	row("esc", "go back")
+
+	b.WriteString("\n" + m.section("States") + "\n")
+	for _, s := range []struct {
+		st   monitor.State
+		desc string
+	}{
+		{monitor.NeedsApproval, "Claude is waiting for you to approve a tool call"},
+		{monitor.NeedsAnswer, "Claude asked you a question"},
+		{monitor.Failed, "the last turn ended with an error"},
+		{monitor.Completed, "Claude finished; you haven't looked yet (opening it marks it seen)"},
+		{monitor.Working, "Claude is working"},
+		{monitor.Idle, "nothing to do"},
+		{monitor.Ended, "the Claude Code session was closed"},
+	} {
+		b.WriteString("  " + stateStyle(s.st).Render(fmt.Sprintf("%s %-15s", stateIcon(s.st), s.st.String())) + s.desc + "\n")
+	}
+
+	b.WriteString("\n" + m.section("Columns") + "\n")
+	col := func(k, v string) { b.WriteString("  " + bold.Render(fmt.Sprintf("%-11s", k)) + " " + v + "\n") }
+	col("ACTIVE", "time since the session last did anything")
+	col("TTL", "how long the prompt cache lasts after each request: 5m or 1h")
+	col("EXPIRES IN", "time until the cache goes cold, counting ember's pings (\"cold\" once expired)")
+	col("KEPT WARM", "whether ember keeps the cache warm, and until when")
+	col("NEXT PING", "time until ember's next keep-warm ping, 10s (your lead) before expiry")
+	col("AGENTS", "sub-agents the session started, and how many are running")
+	return b.String()
+}

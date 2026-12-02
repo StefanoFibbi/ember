@@ -1,13 +1,20 @@
 name: ci
+# CI runs on pushes to main, when a pull request is opened, reopened or
+# marked ready for review (not on every push to it), and by hand from the
+# Actions tab (Run workflow).
 on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, reopened, ready_for_review]
+  workflow_dispatch:
 jobs:
   test:
     strategy:
       matrix:
-        os: [macos-latest, ubuntu-latest]
+        # Pull requests test on Linux only; pushes to main also test on macOS
+        # and Windows. (macOS runners stopped picking up pull request jobs.)
+        os: ${{ github.event_name == 'push' && fromJSON('["macos-latest", "ubuntu-latest", "windows-latest"]') || fromJSON('["ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

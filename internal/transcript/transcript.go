@@ -32,11 +32,24 @@ type Usage struct {
 	CacheRead     int `json:"cache_read_input_tokens"`
 	CacheCreation int `json:"cache_creation_input_tokens"`
 	Output        int `json:"output_tokens"`
+	// CacheWrites splits CacheCreation by TTL.
+	CacheWrites struct {
+		FiveMin int `json:"ephemeral_5m_input_tokens"`
+		OneHour int `json:"ephemeral_1h_input_tokens"`
+	} `json:"cache_creation"`
 }
 
 // Context is the number of input tokens the request carried, which is what
 // would be re-cached if the cache went cold.
 func (u Usage) Context() int { return u.Input + u.CacheRead + u.CacheCreation }
+
+// Request is one API request of a conversation.
+type Request struct {
+	Start time.Time // when it was sent (its parent record's time)
+	Model string
+	TTL   string // cache TTL it asked for or wrote: "5m" or "1h"; "" if unknown
+	Usage Usage
+}
 
 // ToolCall is one tool use recorded in a conversation.
 type ToolCall struct {
@@ -70,9 +83,20 @@ type Conversation struct {
 	// Cache state of the most recent API request.
 	LastRequestStart time.Time // best estimate of when the last request was sent
 	LastUsage        Usage
-	CacheTTL         string // "5m" or "1h" as requested by Claude Code, if recorded
-	Requests         int
-	TotalUsage       Usage
+	// CacheTTL is the cache lifetime of the conversation: "5m" or "1h", the
+	// shorter of what the latest request asked for and what the latest cache
+	// write actually used.
+	CacheTTL     string
+	RequestedTTL string
+	Requests     int
+	TotalUsage   Usage
+	// RequestLog lists every API request of the main conversation, oldest
+	// first, for cost accounting.
+	RequestLog []Request
+
+	// SavedCostUSD is the session cost Claude Code last saved when it exited.
+	// Resuming the session, forked or not, starts its cost counter from here.
+	SavedCostUSD float64
 }
 
 // CacheExpiresAt estimates when the cached prefix of the last request
@@ -108,6 +132,7 @@ type record struct {
 	CustomTitle string          `json:"customTitle"`
 	Summary     string          `json:"summary"`
 	PromptCache string          `json:"promptCacheRequested"`
+	TotalCost   float64         `json:"totalCostUSD"`
 	Message     json.RawMessage `json:"message"`
 }
 
@@ -154,6 +179,7 @@ func Parse(r io.Reader) (*Conversation, error) {
 	seenMsg := map[string]bool{}    // assistant message ids already counted for usage
 	lastKind := ""                  // "user_prompt", "tool_result", "assistant"
 	lastStop := ""
+	observedTTL := ""
 
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 1<<20), 64<<20)
@@ -184,6 +210,9 @@ func Parse(r io.Reader) (*Conversation, error) {
 			if rec.Summary != "" && c.Title == "" {
 				c.Title = rec.Summary
 			}
+			continue
+		case "cost-state":
+			c.SavedCostUSD = rec.TotalCost
 			continue
 		case "user", "assistant":
 		default:
@@ -262,12 +291,18 @@ func Parse(r io.Reader) (*Conversation, error) {
 			lastStop = msg.StopReason
 		}
 		if rec.PromptCache != "" {
-			c.CacheTTL = rec.PromptCache
+			c.RequestedTTL = rec.PromptCache
 		}
 		if msg.Usage != nil && msg.ID != "" && !seenMsg[msg.ID] {
 			seenMsg[msg.ID] = true
 			c.Requests++
 			c.LastUsage = *msg.Usage
+			switch w := msg.Usage.CacheWrites; {
+			case w.FiveMin > 0:
+				observedTTL = "5m"
+			case w.OneHour > 0:
+				observedTTL = "1h"
+			}
 			c.TotalUsage.Input += msg.Usage.Input
 			c.TotalUsage.CacheRead += msg.Usage.CacheRead
 			c.TotalUsage.CacheCreation += msg.Usage.CacheCreation
@@ -279,6 +314,14 @@ func Parse(r io.Reader) (*Conversation, error) {
 			} else {
 				c.LastRequestStart = ts
 			}
+			reqTTL := rec.PromptCache
+			switch w := msg.Usage.CacheWrites; {
+			case w.FiveMin > 0:
+				reqTTL = "5m"
+			case w.OneHour > 0 && reqTTL == "":
+				reqTTL = "1h"
+			}
+			c.RequestLog = append(c.RequestLog, Request{Start: c.LastRequestStart, Model: msg.Model, TTL: reqTTL, Usage: *msg.Usage})
 		}
 		for _, b := range blocks {
 			switch b.Type {
@@ -299,6 +342,18 @@ func Parse(r io.Reader) (*Conversation, error) {
 		return c, err
 	}
 
+	// Use the shorter of the TTL the latest request asked for and the TTL of
+	// the latest cache write: either one being 5m means the tail of the
+	// conversation expires after 5 minutes. A session resumed with a 5m TTL
+	// can still read older 1h entries, so its writes alone can say "1h".
+	switch {
+	case c.RequestedTTL == "5m" || observedTTL == "5m":
+		c.CacheTTL = "5m"
+	case c.RequestedTTL != "":
+		c.CacheTTL = c.RequestedTTL
+	default:
+		c.CacheTTL = observedTTL
+	}
 	for _, t := range c.Tools {
 		if !t.Done {
 			c.Pending = append(c.Pending, t)
@@ -399,3 +454,21 @@ func firstLine(s string, max int) string {
 
 // FirstLine returns the first line of s, shortened to max runes.
 func FirstLine(s string, max int) string { return firstLine(s, max) }
+
+// PlainLine returns the first line of Markdown text s with its markup
+// removed (heading and quote markers, bold, inline code), shortened to max
+// runes. Code fences and blank lines are skipped.
+func PlainLine(s string, max int) string {
+	for _, l := range strings.Split(s, "\n") {
+		l = strings.TrimSpace(l)
+		if l == "" || strings.HasPrefix(l, "```") || strings.Trim(l, "-=*_ |:") == "" {
+			continue
+		}
+		l = strings.TrimLeft(l, "#> ")
+		l = strings.NewReplacer("**", "", "__", "", "`", "").Replace(l)
+		if l = strings.TrimSpace(l); l != "" {
+			return firstLine(l, max)
+		}
+	}
+	return ""
+}

@@ -1,0 +1,225 @@
+// Package warm keeps chosen Claude Code sessions' prompt caches warm by
+// pinging a forked copy of each session shortly before its cache expires.
+package warm
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/StefanoFibbi/ember/internal/events"
+)
+
+// Config holds the warmer's settings, stored in ~/.ember/config.json.
+type Config struct {
+	// MaxWarm is how long a session is kept warm after you turn warming on.
+	MaxWarm Duration `json:"max_warm"`
+	// Lead is how long before the cache expires ember pings. The ping's API
+	// request must start before expiry, and Claude Code takes a few seconds
+	// to start, so this is a margin, not a delay.
+	Lead Duration `json:"lead"`
+	// MinReadShare is the share of input tokens a ping must read from the
+	// cache. Below it, the ping missed (and paid for a rebuild), so the
+	// session stops being warmed.
+	MinReadShare float64 `json:"min_read_share"`
+	// StopOnExit stops warming when the Claude Code process for the session exits.
+	StopOnExit bool `json:"stop_on_exit"`
+	// KeepWarmAfterQuit keeps warming sessions after you close the ember
+	// terminal UI. When false (the default), closing ember stops them all.
+	KeepWarmAfterQuit bool `json:"keep_warm_after_quit"`
+	// StillLogo stops the logo's animation.
+	StillLogo bool `json:"still_logo,omitempty"`
+	// SetupDone is set once you finish the first-run setup in ember.
+	SetupDone bool `json:"setup_done"`
+	// Claude is the path to the claude binary (found on PATH when empty).
+	Claude string `json:"claude,omitempty"`
+}
+
+// DefaultConfig is used for any setting missing from config.json.
+func DefaultConfig() Config {
+	return Config{
+		MaxWarm:      Duration(4 * time.Hour),
+		Lead:         Duration(10 * time.Second),
+		MinReadShare: 0.9,
+		StopOnExit:   false,
+	}
+}
+
+func configPath() string { return filepath.Join(events.Dir(), "config.json") }
+
+// LoadConfig reads config.json, filling in defaults. A missing file is fine.
+func LoadConfig() (Config, error) {
+	c := DefaultConfig()
+	raw, err := os.ReadFile(configPath())
+	if errors.Is(err, os.ErrNotExist) {
+		return c, nil
+	}
+	if err != nil {
+		return c, err
+	}
+	if err := json.Unmarshal(raw, &c); err != nil {
+		return DefaultConfig(), err
+	}
+	d := DefaultConfig()
+	if c.MaxWarm <= 0 {
+		c.MaxWarm = d.MaxWarm
+	}
+	if c.Lead <= 0 {
+		c.Lead = d.Lead
+	}
+	if c.MinReadShare <= 0 || c.MinReadShare > 1 {
+		c.MinReadShare = d.MinReadShare
+	}
+	return c, nil
+}
+
+// SaveConfig writes config.json.
+func SaveConfig(c Config) error { return writeJSON(configPath(), c) }
+
+// Entry is one session that should be kept warm.
+type Entry struct {
+	SessionID string    `json:"session_id"`
+	Since     time.Time `json:"since"`
+	Until     time.Time `json:"until"` // stop warming after this
+	// LastPing is when the last successful ping was sent; the cache TTL
+	// restarts from that moment.
+	LastPing    time.Time `json:"last_ping,omitempty"`
+	LastPingTTL string    `json:"last_ping_ttl,omitempty"`
+	Pings       int       `json:"pings"`
+	CostUSD     float64   `json:"cost_usd"`
+	// Stopped is set when warming ended on its own, with the reason.
+	Stopped    time.Time `json:"stopped,omitempty"`
+	StopReason string    `json:"stop_reason,omitempty"`
+}
+
+// Active reports whether the entry is still being warmed.
+func (e Entry) Active() bool { return e.Stopped.IsZero() }
+
+// Store is the warm list, ~/.ember/warm.json. Every method re-reads the file,
+// so the UI and the background warmer can both change it.
+type Store struct{ mu sync.Mutex }
+
+func storePath() string { return filepath.Join(events.Dir(), "warm.json") }
+
+// Load returns all entries keyed by session id.
+func (s *Store) Load() (map[string]Entry, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return load()
+}
+
+func load() (map[string]Entry, error) {
+	out := map[string]Entry{}
+	raw, err := os.ReadFile(storePath())
+	if errors.Is(err, os.ErrNotExist) {
+		return out, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &out); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// Update applies fn to the entries and saves the result.
+func (s *Store) Update(fn func(map[string]Entry)) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, err := load()
+	if err != nil {
+		return err
+	}
+	fn(m)
+	// Forget entries that stopped more than a week ago.
+	for id, e := range m {
+		if !e.Active() && time.Since(e.Stopped) > 7*24*time.Hour {
+			delete(m, id)
+		}
+	}
+	return writeJSON(storePath(), m)
+}
+
+// Enable starts warming a session for the given duration.
+func (s *Store) Enable(id string, d time.Duration) error {
+	return s.Update(func(m map[string]Entry) {
+		now := time.Now()
+		e := m[id]
+		e.SessionID = id
+		if !e.Active() || e.Since.IsZero() {
+			// Start a new run, but remember ember's last ping: if it is
+			// what kept the cache warm, the cache is still warm now, and
+			// forgetting it would make the warmer stop straight away.
+			e = Entry{SessionID: id, Since: now, LastPing: e.LastPing, LastPingTTL: e.LastPingTTL}
+		}
+		e.Until = now.Add(d)
+		m[id] = e
+	})
+}
+
+// DisableAll stops warming every session, with the given reason, and
+// returns how many were stopped.
+func (s *Store) DisableAll(reason string) (int, error) {
+	n := 0
+	err := s.Update(func(m map[string]Entry) {
+		for id, e := range m {
+			if e.Active() {
+				e.Stopped, e.StopReason = time.Now(), reason
+				m[id] = e
+				n++
+			}
+		}
+	})
+	return n, err
+}
+
+// Disable stops warming a session at your request.
+func (s *Store) Disable(id string) error {
+	return s.Update(func(m map[string]Entry) {
+		if e, ok := m[id]; ok && e.Active() {
+			e.Stopped, e.StopReason = time.Now(), "turned off"
+			m[id] = e
+		}
+	})
+}
+
+func writeJSON(path string, v any) error {
+	raw, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// Duration is a time.Duration stored as a string like "4h" or "90s".
+type Duration time.Duration
+
+// MarshalJSON writes the duration as a string.
+func (d Duration) MarshalJSON() ([]byte, error) { return json.Marshal(time.Duration(d).String()) }
+
+// UnmarshalJSON accepts "4h30m" style strings.
+func (d *Duration) UnmarshalJSON(b []byte) error {
+	var s string
+	if err := json.Unmarshal(b, &s); err != nil {
+		return err
+	}
+	v, err := time.ParseDuration(s)
+	if err != nil {
+		return err
+	}
+	*d = Duration(v)
+	return nil
+}

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -39,6 +40,23 @@ func SettingsPath() string {
 // Command is the hook command line for the given ember binary.
 func Command(bin string) string { return shellQuote(bin) + marker }
 
+// execForm makes the hooks run ember directly, with no shell: "command" is
+// the binary and "args" its arguments. Windows uses it, since hook commands
+// there go to Git Bash or PowerShell, which quote paths differently.
+var execForm = runtime.GOOS == "windows"
+
+// hookArgs are the arguments ember's hooks run it with.
+var hookArgs = []any{"hook", "--ember"}
+
+func entry(bin string) map[string]any {
+	h := map[string]any{"type": "command", "command": Command(bin), "async": true, "timeout": 10}
+	if execForm {
+		h["command"] = bin
+		h["args"] = hookArgs
+	}
+	return h
+}
+
 // Install adds ember's hooks to the settings file at path, replacing any
 // earlier ember entries. It writes a timestamped backup first and returns
 // the backup path ("" when the file did not exist).
@@ -48,12 +66,7 @@ func Install(path, bin string) (backup string, err error) {
 		for _, ev := range Events {
 			list, _ := hooks[ev].([]any)
 			list = append(list, map[string]any{
-				"hooks": []any{map[string]any{
-					"type":    "command",
-					"command": Command(bin),
-					"async":   true,
-					"timeout": 10,
-				}},
+				"hooks": []any{entry(bin)},
 			})
 			hooks[ev] = list
 		}
@@ -81,20 +94,39 @@ func Installed(path string) bool {
 }
 
 func rewrite(path string, edit func(map[string]any)) (string, error) {
+	return rewriteSettings(path, func(settings map[string]any) {
+		hooks, _ := settings["hooks"].(map[string]any)
+		if hooks == nil {
+			hooks = map[string]any{}
+		}
+		edit(hooks)
+		if len(hooks) == 0 {
+			delete(settings, "hooks")
+		} else {
+			settings["hooks"] = hooks
+		}
+	})
+}
+
+// SetIdleCompaction turns Claude Code's idle compaction off (adds
+// "idleCompaction": false) or back to its default (removes the key). It
+// backs up the settings file first, like Install.
+func SetIdleCompaction(path string, off bool) (backup string, err error) {
+	return rewriteSettings(path, func(settings map[string]any) {
+		if off {
+			settings["idleCompaction"] = false
+		} else {
+			delete(settings, "idleCompaction")
+		}
+	})
+}
+
+func rewriteSettings(path string, edit func(map[string]any)) (string, error) {
 	settings, err := load(path)
 	if err != nil {
 		return "", err
 	}
-	hooks, _ := settings["hooks"].(map[string]any)
-	if hooks == nil {
-		hooks = map[string]any{}
-	}
-	edit(hooks)
-	if len(hooks) == 0 {
-		delete(settings, "hooks")
-	} else {
-		settings["hooks"] = hooks
-	}
+	edit(settings)
 
 	backup := ""
 	if orig, err := os.ReadFile(path); err == nil {
@@ -190,7 +222,11 @@ func hasOurs(v any) bool {
 func isOurs(h any) bool {
 	hm, _ := h.(map[string]any)
 	cmd, _ := hm["command"].(string)
-	return strings.HasSuffix(cmd, marker)
+	if strings.HasSuffix(cmd, marker) {
+		return true
+	}
+	args, _ := hm["args"].([]any)
+	return len(args) == 2 && args[0] == hookArgs[0] && args[1] == hookArgs[1]
 }
 
 func shellQuote(s string) string {
@@ -198,4 +234,16 @@ func shellQuote(s string) string {
 		return s
 	}
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// IdleCompactionOff reports whether "idleCompaction": false is set in the
+// settings file. Idle compaction would summarise a warmed conversation after
+// about an hour, which defeats keeping its cache warm.
+func IdleCompactionOff(path string) bool {
+	settings, err := load(path)
+	if err != nil {
+		return false
+	}
+	v, ok := settings["idleCompaction"].(bool)
+	return ok && !v
 }
