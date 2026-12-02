@@ -1,6 +1,7 @@
 package warm
 
 import (
+	"encoding/json"
 	"math"
 	"testing"
 	"time"
@@ -105,5 +106,25 @@ func TestCostReportCorrectsRestoredCost(t *testing.T) {
 	}
 	if h := r.BreakEven1h.Hours(); h < 35 {
 		t.Errorf("1h break even = %s", r.BreakEven1h)
+	}
+}
+
+func TestDurationDays(t *testing.T) {
+	var c struct {
+		D Duration `json:"d"`
+	}
+	if err := json.Unmarshal([]byte(`{"d":"3d"}`), &c); err != nil || time.Duration(c.D) != 72*time.Hour {
+		t.Fatalf("3d = %v, %v", time.Duration(c.D), err)
+	}
+	raw, _ := json.Marshal(Duration(48 * time.Hour))
+	if string(raw) != `"2d"` {
+		t.Errorf("48h marshals as %s", raw)
+	}
+	raw, _ = json.Marshal(Duration(90 * time.Minute))
+	if string(raw) != `"1h30m0s"` {
+		t.Errorf("90m marshals as %s", raw)
+	}
+	if err := json.Unmarshal([]byte(`{"d":"xd"}`), &c); err == nil {
+		t.Error("xd parsed")
 	}
 }

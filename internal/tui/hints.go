@@ -65,7 +65,14 @@ func (m Model) hints() []hint {
 	case agentView:
 		return []hint{{"pgup/pgdn", "scroll"}, {"esc", "back"}, {"?", "help"}, m.quitHint()}
 	}
-	return []hint{{"↑/↓", "move"}, {"enter", "details"}, {"w", "keep warm on/off"}, {"s", "settings"}, {"r", "refresh"}, {"?", "help"}, m.quitHint()}
+	list := []hint{{"↑/↓", "move"}, {"enter", "details"}, {"w", "keep warm on/off"}, {"s", "settings"}, {"r", "refresh"}}
+	switch {
+	case m.showOld:
+		list = append(list, hint{"a", "hide old"})
+	case m.hidden > 0:
+		list = append(list, hint{"a", fmt.Sprintf("show %d hidden", m.hidden)})
+	}
+	return append(list, hint{"?", "help"}, m.quitHint())
 }
 
 // helpText is the full legend: keys, states and columns.
@@ -81,6 +88,7 @@ func (m Model) helpText() string {
 	row("w", "keep the session's cache warm (pick for how long), or stop")
 	row("s", "settings: live status, background warmer, warming defaults")
 	row("r", "refresh now (ember also refreshes every second)")
+	row("a", "show or hide sessions idle for longer than the limit in settings (default 3 days)")
 	row("?", "this help")
 	row("q", "quit; unless you changed it in settings, this stops all warming")
 	b.WriteString("\n" + m.section("Keys: session and sub-agent pages") + "\n")

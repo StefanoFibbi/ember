@@ -5,8 +5,11 @@ package warm
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -32,6 +35,12 @@ type Config struct {
 	KeepWarmAfterQuit bool `json:"keep_warm_after_quit"`
 	// StillLogo stops the logo's animation.
 	StillLogo bool `json:"still_logo,omitempty"`
+	// HideLogo leaves the flame and the word out of the header.
+	HideLogo bool `json:"hide_logo,omitempty"`
+	// HideAfter hides sessions from the list once their last activity is
+	// older than this. 0 shows every session ember scans. Sessions being
+	// kept warm or waiting on you are never hidden.
+	HideAfter Duration `json:"hide_after"`
 	// NoUpdateCheck stops ember from asking GitHub for a newer release
 	// when it starts.
 	NoUpdateCheck bool `json:"no_update_check,omitempty"`
@@ -48,6 +57,7 @@ func DefaultConfig() Config {
 		Lead:         Duration(10 * time.Second),
 		MinReadShare: 0.9,
 		StopOnExit:   false,
+		HideAfter:    Duration(3 * 24 * time.Hour),
 	}
 }
 
@@ -72,6 +82,9 @@ func LoadConfig() (Config, error) {
 	}
 	if c.Lead <= 0 {
 		c.Lead = d.Lead
+	}
+	if c.HideAfter < 0 {
+		c.HideAfter = d.HideAfter
 	}
 	if c.MinReadShare <= 0 || c.MinReadShare > 1 {
 		c.MinReadShare = d.MinReadShare
@@ -207,22 +220,41 @@ func writeJSON(path string, v any) error {
 	return os.Rename(tmp, path)
 }
 
-// Duration is a time.Duration stored as a string like "4h" or "90s".
+// Duration is a time.Duration stored as a string like "4h", "90s" or "3d".
 type Duration time.Duration
 
-// MarshalJSON writes the duration as a string.
-func (d Duration) MarshalJSON() ([]byte, error) { return json.Marshal(time.Duration(d).String()) }
+const day = 24 * time.Hour
 
-// UnmarshalJSON accepts "4h30m" style strings.
+// MarshalJSON writes the duration as a string, in days when it is a
+// whole number of them.
+func (d Duration) MarshalJSON() ([]byte, error) {
+	if v := time.Duration(d); v > 0 && v%day == 0 {
+		return json.Marshal(fmt.Sprintf("%dd", v/day))
+	}
+	return json.Marshal(time.Duration(d).String())
+}
+
+// UnmarshalJSON accepts "4h30m" style strings, and whole days like "3d".
 func (d *Duration) UnmarshalJSON(b []byte) error {
 	var s string
 	if err := json.Unmarshal(b, &s); err != nil {
 		return err
 	}
-	v, err := time.ParseDuration(s)
+	v, err := parseDuration(s)
 	if err != nil {
 		return err
 	}
 	*d = Duration(v)
 	return nil
+}
+
+func parseDuration(s string) (time.Duration, error) {
+	if n, ok := strings.CutSuffix(s, "d"); ok {
+		days, err := strconv.Atoi(n)
+		if err != nil {
+			return 0, fmt.Errorf("invalid duration %q", s)
+		}
+		return time.Duration(days) * day, nil
+	}
+	return time.ParseDuration(s)
 }

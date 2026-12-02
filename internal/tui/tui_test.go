@@ -207,3 +207,59 @@ func TestUpdateNotice(t *testing.T) {
 		t.Error("checks for updates although no_update_check is set")
 	}
 }
+
+func TestOldSessionsHidden(t *testing.T) {
+	t.Setenv("EMBER_HOME", t.TempDir())
+	now := time.Now()
+	sess := func(id string, active time.Duration, st monitor.State) *monitor.Session {
+		return &monitor.Session{ID: id, Title: id, State: st, Conv: &transcript.Conversation{LastActive: now.Add(-active)}}
+	}
+	m := New(nil, Actions{})
+	m.cfg = warm.DefaultConfig()
+	m.warmList = map[string]warm.Entry{"warm": {SessionID: "warm", Until: now.Add(time.Hour)}}
+	// "started" began long ago but was active 30 minutes ago: only the last activity counts.
+	m.all = []*monitor.Session{
+		sess("started", 30*time.Minute, monitor.Idle),
+		sess("old", 4*24*time.Hour, monitor.Idle),
+		sess("warm", 5*24*time.Hour, monitor.Idle),
+		sess("asks", 6*24*time.Hour, monitor.NeedsApproval),
+	}
+	m.filter(now)
+	ids := func() string {
+		var out []string
+		for _, s := range m.sessions {
+			out = append(out, s.ID)
+		}
+		return strings.Join(out, ",")
+	}
+	if got := ids(); got != "started,warm,asks" || m.hidden != 1 {
+		t.Fatalf("listed %q, hidden %d", got, m.hidden)
+	}
+	if !strings.Contains(m.listView(), "1 session hidden") {
+		t.Error("list doesn't say a session is hidden")
+	}
+	out, _ := m.Update(key("a"))
+	m = out.(Model)
+	if got := ids(); got != "started,old,warm,asks" {
+		t.Fatalf("after a: listed %q", got)
+	}
+	m.showOld = false
+	m.cfg.HideAfter = 0 // never hide
+	m.filter(now)
+	if m.hidden != 0 || len(m.sessions) != 4 {
+		t.Fatalf("hide_after 0: hidden %d, listed %d", m.hidden, len(m.sessions))
+	}
+}
+
+func TestHiddenLogo(t *testing.T) {
+	t.Setenv("EMBER_HOME", t.TempDir())
+	m := New(nil, Actions{})
+	m.cfg.HideLogo = true
+	m.width, m.height = 120, 20
+	if m.logo(true) != nil {
+		t.Fatal("logo drawn while hidden")
+	}
+	if !strings.Contains(m.header(), "Sessions") {
+		t.Error("header lost the status when the logo is hidden")
+	}
+}

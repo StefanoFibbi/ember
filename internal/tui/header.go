@@ -24,8 +24,11 @@ var (
 	ruleSt    = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "250", Dark: "238"})
 )
 
-// logo renders the logo for the current frame.
+// logo renders the logo for the current frame, or nil when it's hidden.
 func (m Model) logo(withWord bool) []string {
+	if m.cfg.HideLogo {
+		return nil
+	}
 	if plainLogo() {
 		lines := make([]string, headerRows)
 		lines[1] = heading.Render(" ember")
@@ -37,7 +40,7 @@ func (m Model) logo(withWord bool) []string {
 // logoTime is the time the logo and the rule are drawn at: a fixed,
 // good-looking frame when the animation is off.
 func (m Model) logoTime() float64 {
-	if m.cfg.StillLogo {
+	if m.cfg.StillLogo || m.cfg.HideLogo {
 		return 1.3
 	}
 	return m.animT
@@ -168,7 +171,9 @@ func (m Model) header() string {
 		}
 		return total <= w
 	}
-	minor := func(h hint) bool { return h.key == "r" || h.key == "s" || h.key == "1-5" || h.key == "pgup/pgdn" }
+	minor := func(h hint) bool {
+		return h.key == "r" || h.key == "s" || h.key == "a" || h.key == "1-5" || h.key == "pgup/pgdn"
+	}
 	dropHints := func(droppable func(hint) bool) {
 		for !fits() {
 			i := len(hints) - 1
@@ -187,7 +192,7 @@ func (m Model) header() string {
 		status = m.statusBlock(true)
 	}
 	dropHints(minor)
-	if !fits() {
+	if !fits() && logo != nil {
 		logo = m.logo(false)
 	}
 	dropHints(func(h hint) bool { return !keep(h) })

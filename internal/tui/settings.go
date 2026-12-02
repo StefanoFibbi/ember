@@ -44,8 +44,10 @@ type setting struct {
 var (
 	leadOptions  = []time.Duration{5 * time.Second, 10 * time.Second, 15 * time.Second, 30 * time.Second, time.Minute}
 	shareOptions = []float64{0.8, 0.9, 0.95, 0.99}
-	onOff        = []string{"on", "off"}
-	yesNo        = []string{"yes", "no"}
+	// hideOptions are the choices for hiding idle sessions; 0 is "never".
+	hideOptions = []time.Duration{12 * time.Hour, 24 * time.Hour, 3 * 24 * time.Hour, 7 * 24 * time.Hour, 0}
+	onOff       = []string{"on", "off"}
+	yesNo       = []string{"yes", "no"}
 )
 
 func boolIdx(b bool) int {
@@ -164,12 +166,30 @@ func (m *Model) settingsRows() []setting {
 		},
 		{
 			section: "Look",
-			label:   "Animated logo",
-			help:    "The flame in the header flickers and the word shimmers. Off shows a still logo.",
-			options: onOff,
-			current: func(m *Model) int { return boolIdx(!m.cfg.StillLogo) },
+			label:   "Logo",
+			help:    "Animated: the flame in the header flickers and the word shimmers. Still: the same logo, not moving. Hidden: no logo, which leaves more room for the status and keys.",
+			options: []string{"animated", "still", "hidden"},
+			current: func(m *Model) int {
+				switch {
+				case m.cfg.HideLogo:
+					return 2
+				case m.cfg.StillLogo:
+					return 1
+				}
+				return 0
+			},
 			apply: func(m *Model, i int) error {
-				return m.updateConfig(func(c *warm.Config) { c.StillLogo = i == 1 })
+				return m.updateConfig(func(c *warm.Config) { c.StillLogo, c.HideLogo = i == 1, i == 2 })
+			},
+		},
+		{
+			section: "Session list",
+			label:   "Hide sessions idle for",
+			help:    "Sessions whose last activity is older than this are left out of the list (a session started a week ago but active 30 minutes ago still shows). Sessions being kept warm or waiting on you always show. Press a on the list to show or hide them. ember only looks back 7 days (ember --days N to change).",
+			options: hideLabels(),
+			current: func(m *Model) int { return hideIdx(time.Duration(m.cfg.HideAfter)) },
+			apply: func(m *Model, i int) error {
+				return m.updateConfig(func(c *warm.Config) { c.HideAfter = warm.Duration(hideOptions[i]) })
 			},
 		},
 		{
@@ -205,6 +225,29 @@ func durLabels(ds []time.Duration) []string {
 		}
 	}
 	return out
+}
+
+func hideLabels() []string {
+	out := make([]string, len(hideOptions))
+	for i, d := range hideOptions {
+		switch {
+		case d == 0:
+			out[i] = "never"
+		case d%(24*time.Hour) == 0:
+			out[i] = fmt.Sprintf("%dd", d/(24*time.Hour))
+		default:
+			out[i] = shortDur(d)
+		}
+	}
+	return out
+}
+
+// hideIdx picks the option for d: "never" for 0, else the nearest time.
+func hideIdx(d time.Duration) int {
+	if d <= 0 {
+		return len(hideOptions) - 1
+	}
+	return nearestDur(hideOptions[:len(hideOptions)-1], d)
 }
 
 func nearestDur(ds []time.Duration, d time.Duration) int {
