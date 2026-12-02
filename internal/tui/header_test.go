@@ -47,3 +47,16 @@ func TestFlameHasNoStripes(t *testing.T) {
 		}
 	}
 }
+
+// With the terminal's background known, a lone top pixel is drawn with
+// its colour in the cell background, which covers the line spacing.
+func TestTopPixelUsesBackground(t *testing.T) {
+	top := pixel{c: hex("#ff7a1c"), set: true}
+	bare := cell(top, pixel{})
+	bg := hex("#252d3a")
+	termBG = &bg
+	defer func() { termBG = nil }()
+	if got := cell(top, pixel{}); !strings.Contains(got, "▄") || got == bare {
+		t.Errorf("lone top pixel drawn as %q", got)
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/muesli/termenv"
 )
 
 // The logo is pixel art drawn with half blocks: each terminal cell holds
@@ -18,7 +19,7 @@ import (
 const (
 	logoPxH = headerRows * 2 // pixel rows
 	flameW  = 7
-	flameH  = 7 // pixel rows: one above the word to one below it
+	flameH  = 6 // pixel rows: level with the top of the word, one below it
 	logoGap = 2 // pixels between flame and word
 )
 
@@ -69,13 +70,14 @@ var blockFont = [3]string{
 }
 
 // wordTop is the pixel row the word starts on, so its three cells line up
-// with the status lines beside it. The flame rises one pixel above the
-// letters and reaches one pixel below them, so it ends at the bottom of a
-// cell: a flame ending in the top half of a cell shows a stripe of empty
-// line spacing above its last row on terminals with extra line spacing.
+// with the status lines beside it. The flame starts level with the top of
+// the letters and reaches one pixel below them, so it ends at the bottom
+// of a cell: a flame ending in the top half of a cell shows a stripe of
+// empty line spacing above its last row on terminals with extra line
+// spacing.
 const (
 	wordTop  = 2
-	flameTop = wordTop - 1
+	flameTop = wordTop
 )
 
 // wordMask is the word as pixels, six rows tall.
@@ -178,7 +180,7 @@ func flame(px [][]pixel, x0 int, t float64, halo bool) {
 	lean := 0.8*math.Sin(t*2.1) + 0.45*math.Sin(t*4.7+1)
 	jump := 0.35*math.Sin(t*6.3) + 0.25*math.Sin(t*10.7)
 	body := []tongue{
-		{base: 7.9, tip: -0.4 + jump, r: w * 0.40, cx: c, sway: lean * 1.5, round: 0.32, heat: 1, ripple: 0.6},
+		{base: 7.9, tip: -0.4 + jump, r: w * 0.40, cx: c, sway: lean * 1.5, round: 0.42, heat: 1, ripple: 0.6},
 		{base: 7.9, tip: 2 + jump*0.6, r: w * 0.29, cx: c, sway: lean * 0.9, round: 0.35, heat: 1, ripple: 0.4},
 		{base: 7.7, tip: 4.1 + jump*0.3, r: w * 0.17, cx: c, sway: lean * 0.4, round: 0.45, heat: 1, ripple: 0.2},
 	}
@@ -201,15 +203,21 @@ func flame(px [][]pixel, x0 int, t float64, halo bool) {
 			switch {
 			case h >= 0.5:
 				px[flameTop+y][x0+x] = pixel{c: flameColour(h), set: true}
-			case halo && h >= 0.3:
+			case halo && h >= 0.3 && y < flameH-1:
+				// No halo along the bottom row: it would square off the
+				// round base.
 				px[flameTop+y][x0+x] = pixel{c: emberHalo, set: true}
 			}
 		}
 	}
 	// A lit pixel in the top half of a cell, with a lit pixel above it and
 	// nothing below, has a stripe of empty line spacing above it on
-	// terminals with extra line spacing. Fill the pixel below so the cell
-	// gets a background colour that covers that stripe.
+	// terminals with extra line spacing. When the terminal told us its
+	// background colour, cell covers that stripe. Otherwise fill the pixel
+	// below, so the cell gets a background colour that covers it.
+	if termBG != nil {
+		return
+	}
 	for y := flameTop; y < flameTop+flameH; y++ {
 		if y%2 != 0 || y == 0 || y+1 >= len(px) {
 			continue
@@ -219,6 +227,19 @@ func flame(px [][]pixel, x0 int, t float64, halo bool) {
 				px[y+1][x] = px[y][x]
 			}
 		}
+	}
+}
+
+// termBG is the terminal's background colour, when the terminal reported
+// it; nil otherwise.
+var termBG *rgb
+
+// initTermBG asks the terminal for its background colour. It only trusts
+// an exact answer, not a guess from the environment.
+func initTermBG() {
+	if c, ok := lipgloss.DefaultRenderer().Output().BackgroundColor().(termenv.RGBColor); ok {
+		v := hex(string(c))
+		termBG = &v
 	}
 }
 
@@ -260,6 +281,12 @@ func cell(top, bottom pixel) string {
 	case !top.set && !bottom.set:
 		return " "
 	case top.set && !bottom.set:
+		// A bare "▀" leaves the line spacing above it empty. With the
+		// terminal's background colour known, draw the empty bottom half in
+		// it instead, so the cell's background covers the spacing.
+		if termBG != nil {
+			return styleFor(termBG.String(), top.c.String()).Render("▄")
+		}
 		return styleFor(top.c.String(), "").Render("▀")
 	case !top.set && bottom.set:
 		return styleFor(bottom.c.String(), "").Render("▄")

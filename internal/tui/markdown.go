@@ -45,6 +45,9 @@ func InitMarkdown() {
 		mdStyle = markdownStyle()
 	}
 	darkBG = mdStyle != "light"
+	if mdStyle != "notty" {
+		initTermBG()
+	}
 }
 
 // darkBG is whether the terminal background is dark (assumed until
