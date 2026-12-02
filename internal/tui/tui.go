@@ -616,7 +616,11 @@ func (m Model) listView() string {
 		}
 		ttl, expires := m.cacheCols(s, now)
 		kept, next := m.warmCols(s, now)
-		cells = append(cells, []string{stateIcon(s.State) + " " + s.State.String(), s.Title, projectName(s.Project),
+		state := stateIcon(s.State) + " " + s.State.String()
+		if m.warmingNow(s) {
+			state += " " + warmMark()
+		}
+		cells = append(cells, []string{state, s.Title, projectName(s.Project),
 			monitor.Ago(now, s.LastActive()), ttl, expires, kept, next, agents})
 	}
 	lay := layoutColumns(sessionColumns, cells, w-2)
@@ -833,6 +837,23 @@ func (m Model) activeWarm() int {
 		}
 	}
 	return n
+}
+
+// warmingNow is true when ember is keeping an idle session's cache warm
+// right now: warming is on for it and the warmer is running. A session
+// that is working keeps its own cache warm, so it doesn't count.
+func (m Model) warmingNow(s *monitor.Session) bool {
+	e, ok := m.warmList[s.ID]
+	return ok && e.Active() && m.warmer && s.State != monitor.Working
+}
+
+// warmMark is the small flame next to the state of a session being kept
+// warm. Where colours are off it falls back to plain text.
+func warmMark() string {
+	if plainLogo() {
+		return "(warm)"
+	}
+	return "🔥"
 }
 
 // warmCols returns the "kept warm" and "next ping" columns.

@@ -301,3 +301,37 @@ func TestLogoParts(t *testing.T) {
 		t.Error("partTime doesn't fix a still logo to one frame")
 	}
 }
+
+func TestWarmMark(t *testing.T) {
+	t.Setenv("EMBER_HOME", t.TempDir())
+	now := time.Now()
+	m := New(nil, Actions{})
+	m.cfg = warm.DefaultConfig()
+	m.width, m.height = 160, 30
+	m.warmer = true
+	m.warmList = map[string]warm.Entry{
+		"warm": {SessionID: "warm", Until: now.Add(time.Hour)},
+		"busy": {SessionID: "busy", Until: now.Add(time.Hour)},
+	}
+	sess := func(id string, st monitor.State) *monitor.Session {
+		return &monitor.Session{ID: id, Title: id, State: st, Conv: &transcript.Conversation{LastActive: now}}
+	}
+	m.all = []*monitor.Session{sess("warm", monitor.Idle), sess("busy", monitor.Working), sess("cold", monitor.Idle)}
+	m.filter(now)
+	marked := func() []string {
+		var out []string
+		for _, l := range strings.Split(m.listView(), "\n") {
+			if strings.Contains(l, warmMark()) {
+				out = append(out, l)
+			}
+		}
+		return out
+	}
+	if got := marked(); len(got) != 1 || !strings.Contains(got[0], "warm") {
+		t.Fatalf("marked lines: %q", got)
+	}
+	m.warmer = false
+	if got := marked(); len(got) != 0 {
+		t.Fatalf("marked with the warmer off: %q", got)
+	}
+}

@@ -26,3 +26,24 @@ func TestHeaderWidthSweep(t *testing.T) {
 		}
 	}
 }
+
+// A flame pixel in the top half of a cell under a lit pixel, with the
+// bottom half empty, shows a stripe of line spacing on some terminals.
+func TestFlameHasNoStripes(t *testing.T) {
+	for _, tm := range []float64{0, 0.4, 1.3, 2.2, 3.7, 5.1, 8.8} {
+		for _, halo := range []bool{true, false} {
+			px := make([][]pixel, logoPxH)
+			for y := range px {
+				px[y] = make([]pixel, flameW+2)
+			}
+			flame(px, 1, tm, halo)
+			for y := 2; y < logoPxH; y += 2 {
+				for x := range px[y] {
+					if px[y][x].set && px[y-1][x].set && !px[y+1][x].set {
+						t.Errorf("t=%v halo=%v: stripe above pixel %d,%d", tm, halo, x, y)
+					}
+				}
+			}
+		}
+	}
+}

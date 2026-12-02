@@ -117,6 +117,8 @@ func (m Model) helpText() string {
 		b.WriteString("  " + stateStyle(s.st).Render(fmt.Sprintf("%s %-15s", stateIcon(s.st), s.st.String())) + s.desc + "\n")
 	}
 
+	b.WriteString("  " + warmMark() + " after the state: ember is keeping this idle session warm right now\n")
+
 	b.WriteString("\n" + m.section("Columns") + "\n")
 	col := func(k, v string) { b.WriteString("  " + bold.Render(fmt.Sprintf("%-11s", k)) + " " + v + "\n") }
 	col("ACTIVE", "time since the session last did anything")
