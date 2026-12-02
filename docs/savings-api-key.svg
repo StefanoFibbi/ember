@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 400" width="760" height="400" role="img" aria-label="Cost of coming back after a break: 5-minute cache">
+<title>Cost of coming back after a break: 5-minute cache</title>
+<style>
+.bg{fill:#ffffff}.t1{fill:#1f2328}.t2{fill:#59636e}.grid{stroke:#d1d9e0}.axis{stroke:#818b98}
+.s1{stroke:#257de0}.f1{fill:#257de0}.s2{stroke:#f47230}.f2{fill:#f47230}.ring{stroke:#ffffff}
+text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif}
+@media (prefers-color-scheme:dark){
+.bg{fill:#0d1117}.t1{fill:#f0f6fc}.t2{fill:#9198a1}.grid{stroke:#3d444d}.axis{stroke:#656c76}
+.s1{stroke:#338ced}.f1{fill:#338ced}.s2{stroke:#e76624}.f2{fill:#e76624}.ring{stroke:#0d1117}
+}
+</style>
+<rect class="bg" width="760" height="400" rx="8"/>
+<text class="t1" x="24" y="30" font-size="17" font-weight="600">Cost of coming back after a break: 5-minute cache</text>
+<text class="t2" x="24" y="52" font-size="13">API key with the default 5m TTL. 100k-token session on Opus 5.5, API list prices.</text>
+<rect class="f2" x="24" y="64" width="12" height="12" rx="2"/>
+<text class="t2" x="42" y="74" font-size="13">Without ember</text>
+<rect class="f1" x="160" y="64" width="12" height="12" rx="2"/>
+<text class="t2" x="178" y="74" font-size="13">With ember</text>
+<line class="grid" x1="64.0" x2="736.0" y1="348.0" y2="348.0" stroke-width="1"/>
+<text class="t2" x="56.0" y="352.0" font-size="12" text-anchor="end">$0</text>
+<line class="grid" x1="64.0" x2="736.0" y1="265.3" y2="265.3" stroke-width="1"/>
+<text class="t2" x="56.0" y="269.3" font-size="12" text-anchor="end">$0.50</text>
+<line class="grid" x1="64.0" x2="736.0" y1="182.7" y2="182.7" stroke-width="1"/>
+<text class="t2" x="56.0" y="186.7" font-size="12" text-anchor="end">$1</text>
+<line class="grid" x1="64.0" x2="736.0" y1="100.0" y2="100.0" stroke-width="1"/>
+<text class="t2" x="56.0" y="104.0" font-size="12" text-anchor="end">$1.50</text>
+<text class="t2" x="64.0" y="368.0" font-size="12" text-anchor="middle">0m</text>
+<text class="t2" x="148.0" y="368.0" font-size="12" text-anchor="middle">30m</text>
+<text class="t2" x="232.0" y="368.0" font-size="12" text-anchor="middle">1h</text>
+<text class="t2" x="316.0" y="368.0" font-size="12" text-anchor="middle">1h30m</text>
+<text class="t2" x="400.0" y="368.0" font-size="12" text-anchor="middle">2h</text>
+<text class="t2" x="484.0" y="368.0" font-size="12" text-anchor="middle">2h30m</text>
+<text class="t2" x="568.0" y="368.0" font-size="12" text-anchor="middle">3h</text>
+<text class="t2" x="652.0" y="368.0" font-size="12" text-anchor="middle">3h30m</text>
+<text class="t2" x="736.0" y="368.0" font-size="12" text-anchor="middle">4h</text>
+<text class="t2" x="400.0" y="390.0" font-size="12" text-anchor="middle">Length of the break</text>
+<path class="s2" fill="none" stroke-width="2.5" stroke-linejoin="round" d="M64.0 348.0 H78.0 V268.6 H736.0"/>
+<path class="s1" fill="none" stroke-width="2.5" stroke-linejoin="round" d="M64.0 348.0 H77.5 V344.4 H91.1 V340.8 H104.6 V337.1 H118.1 V333.5 H131.7 V329.9 H145.2 V326.3 H158.7 V322.7 H172.3 V319.0 H185.8 V315.4 H199.3 V311.8 H212.9 V308.2 H226.4 V304.6 H239.9 V300.9 H253.5 V297.3 H267.0 V293.7 H280.5 V290.1 H294.1 V286.4 H307.6 V282.8 H321.1 V279.2 H334.7 V275.6 H348.2 V272.0 H361.7 V268.3 H375.3 V264.7 H388.8 V261.1 H402.3 V257.5 H415.9 V253.9 H429.4 V250.2 H442.9 V246.6 H456.5 V243.0 H470.0 V239.4 H483.5 V235.8 H497.1 V232.1 H510.6 V228.5 H524.1 V224.9 H537.7 V221.3 H551.2 V217.7 H564.7 V214.0 H578.3 V210.4 H591.8 V206.8 H605.3 V203.2 H618.9 V199.5 H632.4 V195.9 H645.9 V192.3 H659.5 V188.7 H673.0 V185.1 H686.5 V181.4 H700.1 V177.8 H713.6 V174.2 H727.1 V170.6 H736.0"/>
+<text class="t1" x="732.0" y="260.6" font-size="12" text-anchor="end">Rebuild: $0.48</text>
+<text class="t1" x="732.0" y="162.6" font-size="12" text-anchor="end">49 pings: $1.07</text>
+<line class="axis" x1="361.7" x2="361.7" y1="100.0" y2="348.0" stroke-width="1" stroke-dasharray="3 3"/>
+<text class="t2" x="367.7" y="114.0" font-size="12">Warming costs more than a rebuild after 1h46m</text>
+<line class="axis" x1="64.0" x2="736.0" y1="348.0" y2="348.0" stroke-width="1"/>
+</svg>

@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 400" width="760" height="400" role="img" aria-label="Monthly cost of breaks, one session">
+<title>Monthly cost of breaks, one session</title>
+<style>
+.bg{fill:#ffffff}.t1{fill:#1f2328}.t2{fill:#59636e}.grid{stroke:#d1d9e0}.axis{stroke:#818b98}
+.s1{stroke:#257de0}.f1{fill:#257de0}.s2{stroke:#f47230}.f2{fill:#f47230}.ring{stroke:#ffffff}
+text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif}
+@media (prefers-color-scheme:dark){
+.bg{fill:#0d1117}.t1{fill:#f0f6fc}.t2{fill:#9198a1}.grid{stroke:#3d444d}.axis{stroke:#656c76}
+.s1{stroke:#338ced}.f1{fill:#338ced}.s2{stroke:#e76624}.f2{fill:#e76624}.ring{stroke:#0d1117}
+}
+</style>
+<rect class="bg" width="760" height="400" rx="8"/>
+<text class="t1" x="24" y="30" font-size="17" font-weight="600">Monthly cost of breaks, one session</text>
+<text class="t2" x="24" y="52" font-size="13">20 working days with breaks of 20m, 20m, 45m and 1h30m, plus one unwarmed night. 100k tokens, Opus 5.5.</text>
+<rect class="f2" x="24" y="64" width="12" height="12" rx="2"/>
+<text class="t2" x="42" y="74" font-size="13">Without ember</text>
+<rect class="f1" x="160" y="64" width="12" height="12" rx="2"/>
+<text class="t2" x="178" y="74" font-size="13">With ember</text>
+<line class="grid" x1="64.0" x2="736.0" y1="348.0" y2="348.0" stroke-width="1"/>
+<text class="t2" x="56.0" y="352.0" font-size="12" text-anchor="end">$0</text>
+<line class="grid" x1="64.0" x2="736.0" y1="265.3" y2="265.3" stroke-width="1"/>
+<text class="t2" x="56.0" y="269.3" font-size="12" text-anchor="end">$20</text>
+<line class="grid" x1="64.0" x2="736.0" y1="182.7" y2="182.7" stroke-width="1"/>
+<text class="t2" x="56.0" y="186.7" font-size="12" text-anchor="end">$40</text>
+<line class="grid" x1="64.0" x2="736.0" y1="100.0" y2="100.0" stroke-width="1"/>
+<text class="t2" x="56.0" y="104.0" font-size="12" text-anchor="end">$60</text>
+<path class="f2" d="M119.0 348.0 V223.0 Q119.0 219.0 123.0 219.0 H171.0 Q175.0 219.0 175.0 223.0 V348.0 Z"/>
+<text class="t1" x="147.0" y="213.0" font-size="12" text-anchor="middle">$31</text>
+<path class="f1" d="M177.0 348.0 V285.6 Q177.0 281.6 181.0 281.6 H229.0 Q233.0 281.6 233.0 285.6 V348.0 Z"/>
+<text class="t1" x="205.0" y="275.6" font-size="12" text-anchor="middle">$16</text>
+<text class="t1" x="176.0" y="370.0" font-size="13" text-anchor="middle">Subscription (1h)</text>
+<path class="f2" d="M343.0 348.0 V153.6 Q343.0 149.6 347.0 149.6 H395.0 Q399.0 149.6 399.0 153.6 V348.0 Z"/>
+<text class="t1" x="371.0" y="143.6" font-size="12" text-anchor="middle">$48</text>
+<path class="f1" d="M401.0 348.0 V249.0 Q401.0 245.0 405.0 245.0 H453.0 Q457.0 245.0 457.0 249.0 V348.0 Z"/>
+<text class="t1" x="429.0" y="239.0" font-size="12" text-anchor="middle">$25</text>
+<text class="t1" x="400.0" y="370.0" font-size="13" text-anchor="middle">API key (5m)</text>
+<path class="f2" d="M567.0 348.0 V148.6 Q567.0 144.6 571.0 144.6 H619.0 Q623.0 144.6 623.0 148.6 V348.0 Z"/>
+<text class="t1" x="595.0" y="138.6" font-size="12" text-anchor="middle">$49</text>
+<path class="f1" d="M625.0 348.0 V211.2 Q625.0 207.2 629.0 207.2 H677.0 Q681.0 207.2 681.0 211.2 V348.0 Z"/>
+<text class="t1" x="653.0" y="201.2" font-size="12" text-anchor="middle">$34</text>
+<text class="t1" x="624.0" y="370.0" font-size="13" text-anchor="middle">API key (1h TTL)</text>
+<line class="axis" x1="64.0" x2="736.0" y1="348.0" y2="348.0" stroke-width="1"/>
+</svg>

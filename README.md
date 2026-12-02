@@ -16,6 +16,7 @@
   <a href="#using-ember">Using ember</a> ·
   <a href="#keeping-caches-warm">Keeping caches warm</a> ·
   <a href="#cost-report">Cost report</a> ·
+  <a href="#what-ember-saves">What ember saves</a> ·
   <a href="#troubleshooting">Troubleshooting</a>
 </p>
 
@@ -325,6 +326,59 @@ For each session ember kept warm:
 | NET SAVED | Rebuilds avoided minus ping cost. Warming a session you never come back to only costs |
 
 Below the table, ember shows for each session what an hour of warming costs, what one rebuild costs, and so how long warming stays the cheaper choice. For a 5-minute cache it also says how long that would be with a 1-hour cache. Prices are API list prices per model. On a Pro or Max subscription you don't pay them; read them as usage saved.
+
+## What ember saves
+
+These projections come from a simple model, not from measurements of your own use. `ember cost` shows what warming actually saved you.
+
+### One break
+
+What coming back after a break costs on top of a warm resume, for a 100k-token session on Claude Opus 5.5:
+
+<p align="center">
+  <img src="docs/savings-subscription.svg" alt="1-hour cache: without ember a break over 1 hour costs a $0.78 rebuild; with ember each hour of break costs one $0.02 ping, $0.09 for 4 hours" width="760">
+</p>
+
+With a 1-hour cache (every Claude subscription, or an API key with `CLAUDE_CODE_PROMPT_CACHE_TTL=1h`), a rebuild costs as much as about 34 pings, so warming stays cheaper for any break up to ember's 24-hour limit.
+
+<p align="center">
+  <img src="docs/savings-api-key.svg" alt="5-minute cache: without ember any break over 5 minutes costs a $0.48 rebuild; with ember pings cost about $0.27 an hour and pass the rebuild after 1h46m" width="760">
+</p>
+
+With the 5-minute cache an API key uses by default, ember pings every 4m50s, which adds up to about $0.27 an hour. Warming wins for breaks shorter than about 1h45m; for longer ones, a rebuild or a 1-hour TTL is cheaper.
+
+### A month
+
+One session over 20 working days, each with breaks of 20m, 20m, 45m and 1h30m kept warm, and one night that isn't, because ember was closed or its time limit ran out. Only the cost of the breaks is counted, not the work itself.
+
+<p align="center">
+  <img src="docs/savings-monthly-cost.svg" alt="Monthly cost of breaks: subscription $31 without ember and $16 with; API key 5m $48 and $25; API key with 1h TTL $49 and $34" width="760">
+</p>
+
+<p align="center">
+  <img src="docs/savings-monthly-tokens.svg" alt="Tokens rebuilt per month: subscription 4M without ember and 2M with; API key 5m 10M and 2M; API key with 1h TTL 4M and 2M" width="760">
+</p>
+
+| Setup | Without ember | With ember | Saved | Tokens rebuilt (without / with) | Pings a day | Tokens read by pings |
+| --- | --- | --- | --- | --- | --- | --- |
+| Subscription (1h) | $31 | $16 | $15 (49%) | 4M / 2M | 1 | 2M |
+| API key (5m) | $48 | $25 | $23 (48%) | 10M / 2M | 35 | 70M |
+| API key (1h TTL) | $49 | $34 | $15 (31%) | 4M / 2M | 1 | 2M |
+
+The remaining 2M tokens with ember are the morning rebuild after each night. The pings read many tokens, but a cache read costs 1/25 of a 5-minute cache write and 1/40 of a 1-hour one on Opus 5.5. Costs and tokens grow in proportion to the session's size and the number of sessions you keep warm.
+
+On a subscription you don't pay these prices: read them as usage of your plan's limits, priced at API rates.
+
+### Assumptions
+
+- **Prices:** Claude Opus 5.5 API list prices per million tokens: $4 input, $0.20 cache read, $5 cache write with a 5-minute TTL (1.25x input), $8 with a 1-hour TTL (2x), $20 output. They are the prices `ember cost` uses.
+- **Session:** 100k tokens cached. A cold resume writes all of them again; a warm one reads them. The charts show the difference, $0.78 with a 1-hour TTL and $0.48 with 5 minutes.
+- **Ping:** a cache read of the whole session plus about 300 new tokens written and 20 output tokens, about $0.022. That matches the $0.015 to $0.02 measured for a 75k-token session on Max.
+- **Timing:** ember pings 10 seconds before the cache expires, then every TTL minus 10 seconds, as described in [Keeping caches warm](#keeping-caches-warm). Every ping is assumed to hit the cache.
+- **1-hour TTL on an API key:** makes every normal cache write cost 2x instead of 1.25x. The monthly figures count 300k tokens of normal writes a day, which adds $0.90 a day with or without ember.
+- **Untested:** warming has been measured on a Max subscription. The API-key numbers follow the same pricing but haven't been measured yet.
+
+The charts and these numbers come from [`tools/savingscharts`](tools/savingscharts/main.go). Change its constants and run `go run ./tools/savingscharts` to redraw them for your own sessions.
 
 ## Commands
 
