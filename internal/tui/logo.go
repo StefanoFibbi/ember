@@ -7,7 +7,6 @@ import (
 	"sync"
 
 	"github.com/charmbracelet/lipgloss"
-	"github.com/muesli/termenv"
 )
 
 // The logo is pixel art drawn with half blocks: each terminal cell holds
@@ -19,7 +18,7 @@ import (
 const (
 	logoPxH = headerRows * 2 // pixel rows
 	flameW  = 7
-	flameH  = 6 // pixel rows: level with the top of the word, one below it
+	flameH  = 5 // pixel rows, the same as the letters
 	logoGap = 2 // pixels between flame and word
 )
 
@@ -69,14 +68,14 @@ var blockFont = [3]string{
 	"▀▀▀▀ ▀   ▀ ▀▀▀  ▀▀▀▀ ▀  ▀",
 }
 
-// wordTop is the pixel row the word starts on, so its three cells line up
-// with the status lines beside it. The flame starts level with the top of
-// the letters and reaches one pixel below them, so it ends at the bottom
-// of a cell: a flame ending in the top half of a cell shows a stripe of
-// empty line spacing above its last row on terminals with extra line
-// spacing.
+// wordTop is the pixel row the word starts on, centred on the status
+// lines beside it. It starts in the bottom half of a cell so the letters
+// end at the bottom of one: then no letter has a pixel alone in the top
+// half of a cell under another, which on terminals with extra line
+// spacing shows as a stripe (see fillStripes). The flame is level with
+// the letters, top and bottom.
 const (
-	wordTop  = 2
+	wordTop  = 3
 	flameTop = wordTop
 )
 
@@ -98,11 +97,6 @@ var wordMask = func() [][]bool {
 type pixel struct {
 	c   rgb
 	set bool
-	// solid pixels are drawn in the foreground colour only, one colour per
-	// cell: "█" when both pixels of the cell are lit. Terminals with extra
-	// line spacing leave gaps around a background colour, so the word is
-	// drawn this way to keep its letters solid there.
-	solid bool
 }
 
 // tongue is one teardrop of flame: round at the base, pointed at the tip,
@@ -200,46 +194,30 @@ func flame(px [][]pixel, x0 int, t float64, halo bool) {
 			for _, l := range licks {
 				h = math.Max(h, l.coverage(x, y, k, t)*l.heat)
 			}
+			// The bottom row holds only the middle three columns, for a
+			// round base.
+			if y == flameH-1 && math.Abs(float64(x)+0.5-c) > 1.5 {
+				continue
+			}
 			switch {
 			case h >= 0.5:
 				px[flameTop+y][x0+x] = pixel{c: flameColour(h), set: true}
-			case halo && h >= 0.3 && y < flameH-1:
-				// No halo along the bottom row: it would square off the
-				// round base.
+			case halo && h >= 0.3 && y < flameH-2:
 				px[flameTop+y][x0+x] = pixel{c: emberHalo, set: true}
 			}
 		}
 	}
-	// A lit pixel in the top half of a cell, with a lit pixel above it and
-	// nothing below, has a stripe of empty line spacing above it on
-	// terminals with extra line spacing. When the terminal told us its
-	// background colour, cell covers that stripe. Otherwise fill the pixel
-	// below, so the cell gets a background colour that covers it.
-	if termBG != nil {
-		return
-	}
-	for y := flameTop; y < flameTop+flameH; y++ {
-		if y%2 != 0 || y == 0 || y+1 >= len(px) {
-			continue
-		}
+	// Under the row above the base, the cells the base leaves out hold a
+	// pixel alone in their top half, which would leave a stripe (see
+	// fillStripes). On dark terminals the halo fills them, which keeps the
+	// base looking round; elsewhere fillStripes squares them off.
+	if halo {
+		above, base := px[flameTop+flameH-2], px[flameTop+flameH-1]
 		for x := x0; x < x0+flameW; x++ {
-			if px[y][x].set && px[y-1][x].set && !px[y+1][x].set {
-				px[y+1][x] = px[y][x]
+			if above[x].set && !base[x].set {
+				base[x] = pixel{c: emberHalo, set: true}
 			}
 		}
-	}
-}
-
-// termBG is the terminal's background colour, when the terminal reported
-// it; nil otherwise.
-var termBG *rgb
-
-// initTermBG asks the terminal for its background colour. It only trusts
-// an exact answer, not a guess from the environment.
-func initTermBG() {
-	if c, ok := lipgloss.DefaultRenderer().Output().BackgroundColor().(termenv.RGBColor); ok {
-		v := hex(string(c))
-		termBG = &v
 	}
 }
 
@@ -261,7 +239,7 @@ func word(px [][]pixel, x0 int, t float64) {
 			boost := math.Max(0, 1-math.Abs(float64(x)+float64(y)*0.6-band)/4)
 			c := gradient(wordStops, pos-1.1*boost)
 			c = mix(c, hotWhite, 0.45*boost*boost)
-			px[wordTop+y][x0+x] = pixel{c: c, set: true, solid: true}
+			px[wordTop+y][x0+x] = pixel{c: c, set: true}
 		}
 	}
 }
@@ -274,27 +252,33 @@ var (
 )
 
 func cell(top, bottom pixel) string {
-	if top.set && bottom.set && (top.solid || bottom.solid) {
-		return styleFor(mix(top.c, bottom.c, 0.5).String(), "").Render("█")
-	}
 	switch {
 	case !top.set && !bottom.set:
 		return " "
 	case top.set && !bottom.set:
-		// A bare "▀" leaves the line spacing above it empty. With the
-		// terminal's background colour known, draw the empty bottom half in
-		// it instead, so the cell's background covers the spacing.
-		if termBG != nil {
-			return styleFor(termBG.String(), top.c.String()).Render("▄")
-		}
 		return styleFor(top.c.String(), "").Render("▀")
 	case !top.set && bottom.set:
 		return styleFor(bottom.c.String(), "").Render("▄")
 	}
-	// The background fills the line spacing at the top of the cell, so it
-	// carries the top pixel: then the spacing reads as part of that pixel
-	// rather than a stripe of the bottom pixel's colour above it.
+	// The cell background fills the whole cell, line spacing included,
+	// while a half block covers only its half of the glyph. So the top
+	// pixel goes in the background: the spacing above it takes its colour
+	// rather than showing as a stripe.
 	return styleFor(bottom.c.String(), top.c.String()).Render("▄")
+}
+
+// fillStripes fills the pixel under any lit pixel that sits alone in the
+// top half of a cell below another lit pixel. Such a cell has no
+// background, so on terminals with extra line spacing the empty spacing
+// at the top of the cell shows as a stripe between the two lit pixels.
+func fillStripes(px [][]pixel) {
+	for y := 2; y+1 < len(px); y += 2 {
+		for x := range px[y] {
+			if px[y][x].set && px[y-1][x].set && !px[y+1][x].set {
+				px[y+1][x] = px[y][x]
+			}
+		}
+	}
 }
 
 func styleFor(fg, bg string) lipgloss.Style {
@@ -321,6 +305,20 @@ func logoLines(flameT, wordT float64, withFlame, withWord, halo bool) []string {
 	if !withFlame && !withWord {
 		return nil
 	}
+	px := logoPixels(flameT, wordT, withFlame, withWord, halo)
+	lines := make([]string, headerRows)
+	for r := 0; r < headerRows; r++ {
+		var b strings.Builder
+		for x := range px[2*r] {
+			b.WriteString(cell(px[2*r][x], px[2*r+1][x]))
+		}
+		lines[r] = b.String()
+	}
+	return lines
+}
+
+// logoPixels draws the logo as pixels, ready to be put into cells.
+func logoPixels(flameT, wordT float64, withFlame, withWord, halo bool) [][]pixel {
 	// One pixel of margin each side, for the flame's halo.
 	w, wordX := 1, 1
 	if withFlame {
@@ -340,15 +338,8 @@ func logoLines(flameT, wordT float64, withFlame, withWord, halo bool) []string {
 	if withWord {
 		word(px, wordX, wordT)
 	}
-	lines := make([]string, headerRows)
-	for r := 0; r < headerRows; r++ {
-		var b strings.Builder
-		for x := 0; x < w; x++ {
-			b.WriteString(cell(px[2*r][x], px[2*r+1][x]))
-		}
-		lines[r] = b.String()
-	}
-	return lines
+	fillStripes(px)
+	return px
 }
 
 // Colours of the line under the header, from its hot left end to its
