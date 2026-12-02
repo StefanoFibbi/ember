@@ -40,6 +40,8 @@ type Model struct {
 	flash    string
 	// update is a newer ember release, if one is out.
 	update UpdateInfo
+	// notice is a one-off message for the session list (cleared by any key).
+	notice string
 	// confirmUpdate is true while asking whether to update now.
 	confirmUpdate bool
 	// wantsUpdate is set when you chose to update: ember quits, updates and
@@ -113,6 +115,12 @@ func tick() tea.Cmd {
 	return tea.Tick(refreshEvery, func(t time.Time) tea.Msg { return tickMsg(t) })
 }
 
+// WithNotice shows msg at the top of the session list until a key is pressed.
+func (m Model) WithNotice(msg string) Model {
+	m.notice = msg
+	return m
+}
+
 // WantsUpdate reports whether ember quit because you chose to update it.
 func (m Model) WantsUpdate() bool { return m.wantsUpdate }
 
@@ -174,6 +182,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
+	m.notice = ""
 	if m.view == helpView {
 		switch k.String() {
 		case "esc", "?", "q", "left", "backspace":
@@ -548,6 +557,9 @@ func (m Model) View() string {
 func (m Model) listView() string {
 	var b strings.Builder
 	now := time.Now()
+	if m.notice != "" {
+		b.WriteString(heading.Render(clip(m.notice, max(20, m.width-1))) + "\n")
+	}
 	switch {
 	case m.confirmUpdate:
 		b.WriteString(heading.Render(clip(fmt.Sprintf("Update ember to %s now? ember closes, updates and opens again; warming carries on. y: update, any other key: cancel", m.update.Latest), max(20, m.width-1))) + "\n")

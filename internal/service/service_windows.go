@@ -72,3 +72,17 @@ func Installed() bool {
 	_, _, err = k.GetStringValue(runValue)
 	return err == nil
 }
+
+// Binary is the ember binary the login item runs, or "".
+func Binary() string {
+	k, err := registry.OpenKey(registry.CURRENT_USER, runKey, registry.QUERY_VALUE)
+	if err != nil {
+		return ""
+	}
+	defer k.Close()
+	v, _, err := k.GetStringValue(runValue)
+	if err != nil {
+		return ""
+	}
+	return binaryInRunValue(v)
+}

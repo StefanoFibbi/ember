@@ -16,3 +16,6 @@ func Uninstall() error { return nil }
 
 // Installed is always false where there is no service.
 func Installed() bool { return false }
+
+// Binary is the ember binary the background service runs: none here.
+func Binary() string { return "" }

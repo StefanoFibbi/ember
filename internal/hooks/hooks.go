@@ -247,3 +247,36 @@ func IdleCompactionOff(path string) bool {
 	v, ok := settings["idleCompaction"].(bool)
 	return ok && !v
 }
+
+// InstalledBinary is the ember binary that ember's hooks in the settings
+// file at path run, or "" when there are none.
+func InstalledBinary(path string) string {
+	settings, err := load(path)
+	if err != nil {
+		return ""
+	}
+	hooks, _ := settings["hooks"].(map[string]any)
+	for _, ev := range Events {
+		groups, _ := hooks[ev].([]any)
+		for _, g := range groups {
+			gm, _ := g.(map[string]any)
+			inner, _ := gm["hooks"].([]any)
+			for _, h := range inner {
+				if !isOurs(h) {
+					continue
+				}
+				cmd, _ := h.(map[string]any)["command"].(string)
+				return shellUnquote(strings.TrimSuffix(cmd, marker))
+			}
+		}
+	}
+	return ""
+}
+
+// shellUnquote undoes shellQuote.
+func shellUnquote(s string) string {
+	if len(s) >= 2 && s[0] == '\'' && s[len(s)-1] == '\'' {
+		return strings.ReplaceAll(s[1:len(s)-1], `'\''`, "'")
+	}
+	return s
+}

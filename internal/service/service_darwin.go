@@ -61,3 +61,12 @@ func bootout() error {
 }
 
 func domain() string { return fmt.Sprintf("gui/%d", os.Getuid()) }
+
+// Binary is the ember binary the installed agent runs, or "".
+func Binary() string {
+	raw, err := os.ReadFile(PlistPath())
+	if err != nil {
+		return ""
+	}
+	return binaryInPlist(string(raw))
+}

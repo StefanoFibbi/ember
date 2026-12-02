@@ -129,3 +129,18 @@ func readFile(path string) string {
 	b, _ := os.ReadFile(path)
 	return string(b)
 }
+
+func TestInstalledBinary(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	if got := InstalledBinary(path); got != "" {
+		t.Fatalf("no settings: got %q", got)
+	}
+	for _, bin := range []string{"/opt/homebrew/bin/ember", "/Users/it's me/go/bin/ember"} {
+		if _, err := Install(path, bin); err != nil {
+			t.Fatal(err)
+		}
+		if got := InstalledBinary(path); got != bin {
+			t.Errorf("InstalledBinary = %q, want %q", got, bin)
+		}
+	}
+}
