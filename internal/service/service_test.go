@@ -22,3 +22,17 @@ func TestRender(t *testing.T) {
 		}
 	}
 }
+
+func TestBinaryFromDefinitions(t *testing.T) {
+	bin := "/opt/homebrew/bin/ember & co"
+	p, err := Render(bin, "/usr/bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := binaryInPlist(p); got != bin {
+		t.Errorf("binaryInPlist = %q, want %q", got, bin)
+	}
+	if got := binaryInRunValue(`"C:\Users\ste\scoop\apps\ember\current\ember.exe" warmer --background`); got != `C:\Users\ste\scoop\apps\ember\current\ember.exe` {
+		t.Errorf("binaryInRunValue = %q", got)
+	}
+}

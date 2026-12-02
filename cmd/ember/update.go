@@ -14,6 +14,7 @@ import (
 
 	"golang.org/x/term"
 
+	"github.com/StefanoFibbi/ember/internal/hooks"
 	"github.com/StefanoFibbi/ember/internal/service"
 	"github.com/StefanoFibbi/ember/internal/tui"
 	"github.com/StefanoFibbi/ember/internal/update"
@@ -173,4 +174,53 @@ func restartWarmer() {
 	if warm.Running() {
 		fmt.Println("A warmer is still running the old version: restart it (systemctl --user restart ember-warmer, or stop and start `ember warmer`).")
 	}
+}
+
+// repairBackground points ember's hooks and background warmer at this
+// ember when they run another one that is gone (say, a build from source
+// you removed after installing with Homebrew), or another install when
+// this is a release build. It also restarts an installed warmer that
+// isn't running. It returns what it changed, one line each.
+func repairBackground() []string {
+	cur, err := emberBinary()
+	if err != nil || cur == "" {
+		return nil
+	}
+	stale := func(old string) bool {
+		if old == "" || old == cur {
+			return false
+		}
+		if _, err := os.Stat(old); err != nil {
+			return true
+		}
+		return update.IsRelease(version)
+	}
+	var did []string
+	settings := hooks.SettingsPath()
+	if hooks.Installed(settings) {
+		if old := hooks.InstalledBinary(settings); stale(old) {
+			if _, err := hooks.Install(settings, cur); err == nil {
+				did = append(did, fmt.Sprintf("Live status hooks now run %s (they ran %s).", cur, old))
+			}
+		}
+	}
+	if service.Supported() && service.Installed() {
+		old := service.Binary()
+		switch {
+		case stale(old):
+			if runtime.GOOS == "windows" && warm.Running() {
+				if hb, ok := warm.ReadHeartbeat(); ok {
+					_ = warm.StopProcess(hb.PID)
+				}
+			}
+			if err := installService(); err == nil {
+				did = append(did, fmt.Sprintf("The background warmer now runs %s (it ran %s).", cur, old))
+			}
+		case !warm.Running():
+			if err := installService(); err == nil {
+				did = append(did, "Restarted the background warmer, which wasn't running.")
+			}
+		}
+	}
+	return did
 }
