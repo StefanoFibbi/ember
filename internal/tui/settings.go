@@ -22,9 +22,18 @@ type Actions struct {
 	ServiceSupported bool
 	ServiceInstalled func() bool
 	SetService       func(on bool) error
-	// CheckUpdate asks for a newer ember release and returns the line to
-	// show, or "" when ember is up to date or the check is off.
-	CheckUpdate func() string
+	// CheckUpdate asks for a newer ember release. A zero UpdateInfo means
+	// ember is up to date (or the check failed).
+	CheckUpdate func() UpdateInfo
+}
+
+// UpdateInfo describes a newer ember release.
+type UpdateInfo struct {
+	Latest string // the new version, like v0.3.0
+	// Note is the line the session list shows.
+	Note string
+	// CanUpgrade is true when ember can install it itself (press u).
+	CanUpgrade bool
 }
 
 func call(f func() bool) bool { return f != nil && f() }
@@ -209,7 +218,7 @@ func (m *Model) settingsRows() []setting {
 			current: func(m *Model) int { return boolIdx(!m.cfg.NoUpdateCheck) },
 			apply: func(m *Model, i int) error {
 				if i == 1 {
-					m.updateNote = ""
+					m.update = UpdateInfo{}
 				}
 				return m.updateConfig(func(c *warm.Config) { c.NoUpdateCheck = i == 1 })
 			},

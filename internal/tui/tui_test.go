@@ -190,8 +190,8 @@ func TestHeaderKeepsHelpAndQuit(t *testing.T) {
 
 func TestUpdateNotice(t *testing.T) {
 	t.Setenv("EMBER_HOME", t.TempDir())
-	note := "ember v9.9.9 is out (you have 0.1.0). To upgrade: brew upgrade ember"
-	m := New(nil, Actions{CheckUpdate: func() string { return note }})
+	info := UpdateInfo{Latest: "v9.9.9", Note: "ember v9.9.9 is out (you have 0.1.0). Press u to update.", CanUpgrade: true}
+	m := New(nil, Actions{CheckUpdate: func() UpdateInfo { return info }})
 	m.width, m.height = 120, 40
 	cmd := m.checkUpdate()
 	if cmd == nil {
@@ -199,8 +199,26 @@ func TestUpdateNotice(t *testing.T) {
 	}
 	out, _ := m.Update(cmd())
 	m = out.(Model)
-	if !strings.Contains(m.listView(), "brew upgrade ember") {
+	if !strings.Contains(m.listView(), "Press u to update") {
 		t.Errorf("the session list doesn't show the update notice:\n%s", m.listView())
+	}
+	// u asks first; any key but y cancels.
+	out, _ = m.Update(key("u"))
+	m = out.(Model)
+	if !strings.Contains(m.listView(), "Update ember to v9.9.9 now?") {
+		t.Fatalf("u didn't ask to confirm:\n%s", m.listView())
+	}
+	out, _ = m.Update(key("n"))
+	m = out.(Model)
+	if m.confirmUpdate || m.WantsUpdate() {
+		t.Fatal("n should cancel the update")
+	}
+	out, _ = m.Update(key("u"))
+	m = out.(Model)
+	out, cmd = m.Update(key("y"))
+	m = out.(Model)
+	if !m.WantsUpdate() || cmd == nil {
+		t.Fatal("y should quit to update")
 	}
 	m.cfg.NoUpdateCheck = true
 	if m.checkUpdate() != nil {

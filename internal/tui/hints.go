@@ -72,6 +72,9 @@ func (m Model) hints() []hint {
 	case m.hidden > 0:
 		list = append(list, hint{"a", fmt.Sprintf("show %d hidden", m.hidden)})
 	}
+	if m.update.CanUpgrade {
+		list = append(list, hint{"u", "update ember"})
+	}
 	return append(list, hint{"?", "help"}, m.quitHint())
 }
 
@@ -89,6 +92,7 @@ func (m Model) helpText() string {
 	row("s", "settings: live status, background warmer, warming defaults")
 	row("r", "refresh now (ember also refreshes every second)")
 	row("a", "show or hide sessions idle for longer than the limit in settings (default 3 days)")
+	row("u", "update ember, when the list says a newer version is out (ember restarts)")
 	row("?", "this help")
 	row("q", "quit; unless you changed it in settings, this stops all warming")
 	b.WriteString("\n" + m.section("Keys: session and sub-agent pages") + "\n")
