@@ -242,7 +242,8 @@ The first time you start `ember`, it opens a setup screen. Move with ↑/↓, ch
 | **Minimum cache hit** | A ping that reads less than this share from the cache counts as a miss, and warming stops. | 90% |
 | **Keep warm after ember closes** | No: closing ember stops all warming. Yes: sessions stay warm until their time runs out. | no |
 | **Stop when Claude Code exits** | Stop warming a session as soon as you quit it in Claude Code. | no |
-| **Animated logo** | The flame flickers and the word shimmers. | on |
+| **Logo** | Animated: the flame flickers and the word shimmers. Still: the same logo, not moving. Hidden: no logo, for more room in the header. | animated |
+| **Hide sessions idle for** | Sessions whose last activity is older than this are left out of the list (12h, 1d, 3d, 7d or never). Sessions kept warm or waiting on you always show; press `a` to show the hidden ones. | 3d |
 | **Check for updates** | When ember starts, ask GitHub in the background whether a newer release is out. See [Updating](#updating). | on |
 
 Press `s` any time to come back here, or run `ember setup`. Sessions pick up the hooks when they start or resume.
@@ -260,6 +261,7 @@ The header shows how many sessions need you, whether the warmer and live status 
 | Esc | | back | back |
 | `s` / `?` | settings / help | settings / help | help (`?`) |
 | `r` | refresh | | |
+| `a` | show or hide old sessions | | |
 | `q` | quit | quit | quit |
 
 ### States
@@ -398,11 +400,11 @@ The charts and these numbers come from [`tools/savingscharts`](tools/savingschar
 | `ember -h`, `ember --help` | Help: commands, keys, states and columns |
 | `ember --version` | The version |
 
-`ember` and `ember ls` take `--days N` to include sessions active in the last N days (default 7). `ember` also takes `--no-update-check` to skip the update check once.
+`ember` and `ember ls` take `--days N` to include sessions active in the last N days (default 7). In `ember`, sessions idle for over 3 days are then hidden too (`hide_after`, or **Hide sessions idle for** in the settings); press `a` to show them. `ember` also takes `--no-update-check` to skip the update check once.
 
 ## Configuration
 
-Settings live in `~/.ember/config.json`. The setup screen (`s`) changes them for you; you can also edit the file.
+Settings live in `~/.ember/config.json`. The setup screen (`s`) changes them for you; you can also edit the file. Durations look like `"90s"`, `"4h"` or `"3d"`.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -412,6 +414,8 @@ Settings live in `~/.ember/config.json`. The setup screen (`s`) changes them for
 | `keep_warm_after_quit` | `false` | Keep warming after the ember window closes |
 | `stop_on_exit` | `false` | Stop warming when the Claude Code process exits |
 | `still_logo` | `false` | Show a still logo instead of the animation |
+| `hide_logo` | `false` | Leave the logo out of the header entirely |
+| `hide_after` | `"3d"` | Hide sessions whose last activity is older than this (`"12h"`, `"1d"`, `"7d"`…; `"0s"` never hides). A session started a week ago but active 30 minutes ago still shows. Sessions being kept warm or waiting on you always show. Press `a` to show hidden ones |
 | `no_update_check` | `false` | Don't check GitHub for a newer ember when it starts |
 | `claude` | | Path to the `claude` command, if the warmer can't find it on its PATH |
 
@@ -494,7 +498,7 @@ The background warmer runs with a minimal PATH. Run `ember service install` agai
 Claude Code takes a few seconds to start, and a slow start can make the ping arrive after the cache expired. Raise *Ping before expiry* (`lead`) to 15 or 30 seconds. `~/.ember/pings.jsonl` shows how much each ping read from the cache.
 
 **The logo or lines look broken**
-Your terminal's font or line spacing may draw block characters with gaps. Turn off *Animated logo*, or set `NO_COLOR=1` for plain output. For the full effect, use a terminal with true colour.
+Your terminal's font or line spacing may draw block characters with gaps. Set *Logo* to still or hidden, or set `NO_COLOR=1` for plain output. For the full effect, use a terminal with true colour.
 
 **Is a warmer running?**
 `ember service status` shows whether one runs and how many sessions it keeps warm.

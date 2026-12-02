@@ -62,6 +62,7 @@ Keys in the terminal UI (the header shows the ones that work on each screen):
   w              keep warm on/off (left/right picks for how long, enter confirms)
   s              settings        ?       help: keys, states and columns
   esc            back            r       refresh
+  a              show or hide sessions idle for longer than hide_after (default 3d)
   q              quit (stops all warming unless keep_warm_after_quit is set)
 
 States:
@@ -512,12 +513,14 @@ func runConfig() error {
 	}
 	raw, _ := json.MarshalIndent(cfg, "", "  ")
 	fmt.Println(string(raw))
-	fmt.Printf("\nChange these in ember (press s), or edit %s. Durations look like \"4h\" or \"90s\".\n", filepath.Join(events.Dir(), "config.json"))
+	fmt.Printf("\nChange these in ember (press s), or edit %s. Durations look like \"4h\", \"90s\" or \"3d\".\n", filepath.Join(events.Dir(), "config.json"))
 	fmt.Println("max_warm: how long a session stays warm after you turn warming on.")
 	fmt.Println("lead: how long before the cache expires ember pings (default 10s). Claude Code needs a few seconds to start, so a lead that's too short makes pings miss.")
 	fmt.Println("min_read_share: a ping that reads less than this share from the cache stops warming.")
 	fmt.Println("stop_on_exit: stop warming when the Claude Code process for the session exits.")
 	fmt.Println("keep_warm_after_quit: keep sessions warm after you close ember (default false: closing ember stops all warming).")
+	fmt.Println("still_logo / hide_logo: show a still logo, or none, instead of the animated one.")
+	fmt.Println("hide_after: hide sessions whose last activity is older than this (default 3d; \"0s\" never hides). Sessions kept warm or waiting on you always show; press a in ember to show hidden ones.")
 	fmt.Println("no_update_check: don't ask GitHub for a newer ember when it starts (default false: ember checks, in the background).")
 	if !hooks.IdleCompactionOff(hooks.SettingsPath()) {
 		fmt.Println("\nTip: Claude Code compacts long conversations after about an hour idle. Add \"idleCompaction\": false to ~/.claude/settings.json so warmed sessions keep their full history.")

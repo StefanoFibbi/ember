@@ -50,7 +50,10 @@ type Model struct {
 	started    time.Time // when the UI started
 	pickIdx    int       // highlighted option in warm.Durations
 	cfg        warm.Config
-	sessions   []*monitor.Session
+	sessions   []*monitor.Session // the sessions listed
+	all        []*monitor.Session // every session scanned, hidden ones included
+	hidden     int                // sessions left out of the list as too old
+	showOld    bool               // a: list hidden sessions too
 	err        error
 	cursor     int
 	view       view
@@ -135,7 +138,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.updateNote = string(msg)
 		}
 	case frameMsg:
-		if m.cfg.StillLogo || plainLogo() {
+		if m.cfg.StillLogo || m.cfg.HideLogo || plainLogo() {
 			// Check again later, in case the animation is turned back on.
 			return m, tea.Tick(time.Second, func(t time.Time) tea.Msg { return frameMsg(t) })
 		}
@@ -145,12 +148,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.animT = time.Time(msg).Sub(m.started).Seconds()
 		return m, frame()
 	case scanMsg:
-		m.sessions, m.err, m.lastScan = msg.sessions, msg.err, time.Now()
+		m.all, m.err, m.lastScan = msg.sessions, msg.err, time.Now()
 		m.warmList, m.warmer = msg.warm, msg.warmer
 		m.cfg, _ = warm.LoadConfig()
-		if m.cursor >= len(m.sessions) {
-			m.cursor = max(0, len(m.sessions)-1)
-		}
+		m.filter(time.Now())
 		m.refreshDetail(false)
 	case tea.KeyMsg:
 		return m.key(msg)
@@ -239,6 +240,18 @@ func (m Model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.cursor = 0
 		case "end", "G":
 			m.cursor = max(0, len(m.sessions)-1)
+		case "a":
+			if m.hidden == 0 && !m.showOld {
+				m.flash = "No sessions are hidden."
+				break
+			}
+			m.showOld = !m.showOld
+			m.filter(time.Now())
+			if m.showOld {
+				m.flash = "Showing sessions idle for longer than " + hideLabel(time.Duration(m.cfg.HideAfter)) + ". Press a to hide them again."
+			} else {
+				m.flash = ""
+			}
 		case "enter", "right", "l":
 			if s := m.current(); s != nil {
 				m.open, m.view, m.agentIdx = s.ID, sessionView, 0
@@ -376,12 +389,63 @@ func (m *Model) current() *monitor.Session {
 }
 
 func (m *Model) session() *monitor.Session {
-	for _, s := range m.sessions {
-		if s.ID == m.open {
-			return s
+	for _, list := range [][]*monitor.Session{m.sessions, m.all} {
+		for _, s := range list {
+			if s.ID == m.open {
+				return s
+			}
 		}
 	}
 	return nil
+}
+
+// tooOld reports whether s is hidden from the list: its last activity is
+// older than hide_after, it isn't being kept warm and it isn't waiting on you.
+func (m *Model) tooOld(s *monitor.Session, now time.Time) bool {
+	limit := time.Duration(m.cfg.HideAfter)
+	if limit <= 0 || now.Sub(s.LastActive()) <= limit {
+		return false
+	}
+	if e, ok := m.warmList[s.ID]; ok && e.Active() {
+		return false
+	}
+	return !s.State.NeedsYou() && s.State != monitor.Working
+}
+
+// filter fills the list from every scanned session, leaving out old ones
+// unless a was pressed, and keeps the cursor on the same session.
+func (m *Model) filter(now time.Time) {
+	var cur string
+	if s := m.current(); s != nil {
+		cur = s.ID
+	}
+	m.sessions, m.hidden = m.sessions[:0:0], 0
+	for _, s := range m.all {
+		if m.tooOld(s, now) {
+			m.hidden++
+			if !m.showOld {
+				continue
+			}
+		}
+		m.sessions = append(m.sessions, s)
+	}
+	for i, s := range m.sessions {
+		if s.ID == cur {
+			m.cursor = i
+		}
+	}
+	if m.cursor >= len(m.sessions) {
+		m.cursor = max(0, len(m.sessions)-1)
+	}
+}
+
+// hideLabel describes hide_after for messages, like "3 days".
+func hideLabel(d time.Duration) string {
+	if d > 0 && d%(24*time.Hour) == 0 {
+		n := int(d / (24 * time.Hour))
+		return fmt.Sprintf("%d day%s", n, plural(n))
+	}
+	return shortDur(d)
 }
 
 func (m *Model) refreshDetail(top bool) {
@@ -488,6 +552,9 @@ func (m Model) listView() string {
 	if m.picking != "" {
 		fixed++
 	}
+	if m.hidden > 0 && !m.showOld {
+		fixed++
+	}
 	rows := max(1, m.height-headerHeight-fixed)
 	start := 0
 	if m.cursor >= rows {
@@ -528,8 +595,11 @@ func (m Model) listView() string {
 		}
 		b.WriteString("\n")
 	}
-	if len(m.sessions) == 0 {
-		b.WriteString(dim.Render("  No Claude Code sessions in the last 7 days.") + "\n")
+	if len(m.sessions) == 0 && m.hidden == 0 {
+		b.WriteString(dim.Render("  No recent Claude Code sessions.") + "\n")
+	}
+	if m.hidden > 0 && !m.showOld {
+		b.WriteString(dim.Render(fmt.Sprintf("  %d session%s hidden (idle for over %s). Press a to show.", m.hidden, plural(m.hidden), hideLabel(time.Duration(m.cfg.HideAfter)))) + "\n")
 	}
 	if s := m.current(); s != nil && s.Detail != "" {
 		b.WriteString("\n" + stateStyle(s.State).Render(clip(s.Detail, w-2)) + "\n")
