@@ -164,10 +164,33 @@ func (m *Model) settingsRows() []setting {
 				return m.updateConfig(func(c *warm.Config) { c.StopOnExit = i == 0 })
 			},
 		},
-		logoRow("Flame", "The flame at the left of the header. Animated: it flickers and sways. Still: the same flame, not moving. Hidden: no flame.",
-			func(c *warm.Config) *string { return &c.LogoFlame }),
-		logoRow("Text", "The word \"ember\" in the header. Animated: a heat shimmer passes over it. Still: the same word, not moving. Hidden: no word. Hiding both leaves more room for the status and keys.",
-			func(c *warm.Config) *string { return &c.LogoText }),
+		{
+			section: "Look",
+			label:   "Logo",
+			help:    "The logo in the header. Animated: the flame flickers and the word shimmers. Still: the same logo, not moving. Hidden: no logo, which leaves more room for the status and keys.",
+			options: logoModes,
+			current: func(m *Model) int {
+				for i, v := range logoModes {
+					if v == m.cfg.Logo {
+						return i
+					}
+				}
+				return 0
+			},
+			apply: func(m *Model, i int) error {
+				return m.updateConfig(func(c *warm.Config) { c.Logo = logoModes[i] })
+			},
+		},
+		{
+			section: "Look",
+			label:   "Flame",
+			help:    "Show: the flame sits next to the word and follows the Logo setting. Hidden: only the word \"ember\" shows.",
+			options: []string{"show", "hidden"},
+			current: func(m *Model) int { return boolIdx(!m.cfg.HideFlame) },
+			apply: func(m *Model, i int) error {
+				return m.updateConfig(func(c *warm.Config) { c.HideFlame = i == 1 })
+			},
+		},
 		{
 			section: "Session list",
 			label:   "Hide sessions idle for",
@@ -202,27 +225,6 @@ func (m *Model) settingsRows() []setting {
 }
 
 var logoModes = []string{warm.LogoAnimated, warm.LogoStill, warm.LogoHidden}
-
-// logoRow is a Look setting for one part of the logo.
-func logoRow(label, help string, field func(c *warm.Config) *string) setting {
-	return setting{
-		section: "Look",
-		label:   label,
-		help:    help,
-		options: logoModes,
-		current: func(m *Model) int {
-			for i, v := range logoModes {
-				if v == *field(&m.cfg) {
-					return i
-				}
-			}
-			return 0
-		},
-		apply: func(m *Model, i int) error {
-			return m.updateConfig(func(c *warm.Config) { *field(c) = logoModes[i] })
-		},
-	}
-}
 
 func durLabels(ds []time.Duration) []string {
 	out := make([]string, len(ds))

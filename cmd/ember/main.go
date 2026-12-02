@@ -519,7 +519,7 @@ func runConfig() error {
 	fmt.Println("min_read_share: a ping that reads less than this share from the cache stops warming.")
 	fmt.Println("stop_on_exit: stop warming when the Claude Code process for the session exits.")
 	fmt.Println("keep_warm_after_quit: keep sessions warm after you close ember (default false: closing ember stops all warming).")
-	fmt.Println("logo_flame / logo_text: how the header's flame and \"ember\" text are drawn: animated, still or hidden. (Older still_logo / hide_logo settings are read into these.)")
+	fmt.Println("logo: how the header's logo is drawn: animated, still or hidden. hide_flame: show only the word, without the flame. (Older logo settings are read into these.)")
 	fmt.Println("hide_after: hide sessions whose last activity is older than this (default 3d; \"0s\" never hides). Sessions kept warm or waiting on you always show; press a in ember to show hidden ones.")
 	fmt.Println("no_update_check: don't ask GitHub for a newer ember when it starts (default false: ember checks, in the background).")
 	if !hooks.IdleCompactionOff(hooks.SettingsPath()) {
