@@ -7,12 +7,19 @@ import (
 )
 
 func TestLogoConfig(t *testing.T) {
-	for _, c := range []struct{ file, flame, text string }{
-		{`{}`, LogoAnimated, LogoAnimated},
-		{`{"still_logo": true}`, LogoStill, LogoStill},
-		{`{"hide_logo": true}`, LogoHidden, LogoHidden},
-		{`{"still_logo": true, "logo_text": "hidden"}`, LogoStill, LogoHidden},
-		{`{"logo_flame": "still", "logo_text": "bogus"}`, LogoStill, LogoAnimated},
+	for _, c := range []struct {
+		file      string
+		logo      string
+		hideFlame bool
+	}{
+		{`{}`, LogoAnimated, false},
+		{`{"logo": "still", "hide_flame": true}`, LogoStill, true},
+		{`{"still_logo": true}`, LogoStill, false},
+		{`{"hide_logo": true}`, LogoHidden, false},
+		{`{"logo_flame": "hidden", "logo_text": "still"}`, LogoStill, true},
+		{`{"logo_flame": "animated", "logo_text": "animated"}`, LogoAnimated, false},
+		{`{"logo_flame": "hidden", "logo_text": "hidden"}`, LogoHidden, true},
+		{`{"logo": "bogus", "still_logo": true}`, LogoStill, false},
 	} {
 		dir := t.TempDir()
 		t.Setenv("EMBER_HOME", dir)
@@ -23,8 +30,8 @@ func TestLogoConfig(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if cfg.LogoFlame != c.flame || cfg.LogoText != c.text || cfg.StillLogo || cfg.HideLogo {
-			t.Errorf("%s: flame %q text %q (still %v hide %v), want %q %q", c.file, cfg.LogoFlame, cfg.LogoText, cfg.StillLogo, cfg.HideLogo, c.flame, c.text)
+		if cfg.Logo != c.logo || cfg.HideFlame != c.hideFlame || cfg.LogoFlame != "" || cfg.LogoText != "" || cfg.StillLogo || cfg.HideLogo {
+			t.Errorf("%s: got logo %q hide_flame %v, want %q %v", c.file, cfg.Logo, cfg.HideFlame, c.logo, c.hideFlame)
 		}
 	}
 }

@@ -33,14 +33,17 @@ type Config struct {
 	// KeepWarmAfterQuit keeps warming sessions after you close the ember
 	// terminal UI. When false (the default), closing ember stops them all.
 	KeepWarmAfterQuit bool `json:"keep_warm_after_quit"`
-	// LogoFlame and LogoText set how the header's flame and its "ember"
-	// text are drawn: LogoAnimated, LogoStill or LogoHidden.
-	LogoFlame string `json:"logo_flame"`
-	LogoText  string `json:"logo_text"`
-	// StillLogo and HideLogo are the older settings for the whole logo.
-	// LoadConfig turns them into LogoFlame and LogoText.
-	StillLogo bool `json:"still_logo,omitempty"`
-	HideLogo  bool `json:"hide_logo,omitempty"`
+	// Logo sets how the header's logo is drawn: LogoAnimated, LogoStill
+	// or LogoHidden. The flame follows it unless HideFlame is set.
+	Logo string `json:"logo"`
+	// HideFlame leaves the flame out, keeping the "ember" text.
+	HideFlame bool `json:"hide_flame"`
+	// Older logo settings. LoadConfig turns them into Logo and HideFlame,
+	// and they are dropped on the next save.
+	LogoFlame string `json:"logo_flame,omitempty"`
+	LogoText  string `json:"logo_text,omitempty"`
+	StillLogo bool   `json:"still_logo,omitempty"`
+	HideLogo  bool   `json:"hide_logo,omitempty"`
 	// HideAfter hides sessions from the list once their last activity is
 	// older than this. 0 shows every session ember scans. Sessions being
 	// kept warm or waiting on you are never hidden.
@@ -54,7 +57,7 @@ type Config struct {
 	Claude string `json:"claude,omitempty"`
 }
 
-// How a part of the logo is drawn.
+// How the logo is drawn.
 const (
 	LogoAnimated = "animated"
 	LogoStill    = "still"
@@ -69,8 +72,7 @@ func DefaultConfig() Config {
 		MinReadShare: 0.9,
 		StopOnExit:   false,
 		HideAfter:    Duration(3 * 24 * time.Hour),
-		LogoFlame:    LogoAnimated,
-		LogoText:     LogoAnimated,
+		Logo:         LogoAnimated,
 	}
 }
 
@@ -86,9 +88,9 @@ func LoadConfig() (Config, error) {
 	if err != nil {
 		return c, err
 	}
-	// Leave the logo modes empty unless the file sets them, so the older
-	// still_logo/hide_logo can fill them in below.
-	c.LogoFlame, c.LogoText = "", ""
+	// Leave the logo empty unless the file sets it, so older logo
+	// settings can fill it in below.
+	c.Logo = ""
 	if err := json.Unmarshal(raw, &c); err != nil {
 		return DefaultConfig(), err
 	}
@@ -106,8 +108,24 @@ func LoadConfig() (Config, error) {
 	case c.StillLogo:
 		legacy = LogoStill
 	}
-	c.LogoFlame, c.LogoText = logoMode(c.LogoFlame, legacy), logoMode(c.LogoText, legacy)
-	c.StillLogo, c.HideLogo = false, false
+	if !validLogo(c.Logo) {
+		// From logo_text and logo_flame (each animated/still/hidden), or
+		// still_logo and hide_logo before them.
+		c.Logo = legacy
+		switch {
+		case validLogo(c.LogoText) && c.LogoText != LogoHidden:
+			c.Logo = c.LogoText
+		case validLogo(c.LogoFlame) && c.LogoFlame != LogoHidden && c.LogoText == LogoHidden:
+			// Only the flame showed; the closest is the text alone in its mode.
+			c.Logo = c.LogoFlame
+		case c.LogoText == LogoHidden && c.LogoFlame == LogoHidden:
+			c.Logo = LogoHidden
+		}
+		if c.LogoFlame == LogoHidden {
+			c.HideFlame = true
+		}
+	}
+	c.LogoFlame, c.LogoText, c.StillLogo, c.HideLogo = "", "", false, false
 	if c.HideAfter < 0 {
 		c.HideAfter = d.HideAfter
 	}
@@ -117,15 +135,8 @@ func LoadConfig() (Config, error) {
 	return c, nil
 }
 
-// logoMode returns v when it's a known mode, else the fallback. A config
-// from before logo_flame and logo_text has them empty (the defaults are
-// leaves them empty), so the old still_logo/hide_logo decide.
-func logoMode(v, fallback string) string {
-	switch v {
-	case LogoAnimated, LogoStill, LogoHidden:
-		return v
-	}
-	return fallback
+func validLogo(v string) bool {
+	return v == LogoAnimated || v == LogoStill || v == LogoHidden
 }
 
 // SaveConfig writes config.json.

@@ -28,8 +28,9 @@ var (
 // logo renders the logo for the current frame, or nil when it's hidden.
 // withWord false leaves the word out, to save room.
 func (m Model) logo(withWord bool) []string {
-	showFlame := m.cfg.LogoFlame != warm.LogoHidden
-	showWord := withWord && m.cfg.LogoText != warm.LogoHidden
+	shown := m.cfg.Logo != warm.LogoHidden
+	showFlame := shown && !m.cfg.HideFlame
+	showWord := withWord && shown
 	if plainLogo() {
 		if !showWord {
 			return nil
@@ -38,7 +39,8 @@ func (m Model) logo(withWord bool) []string {
 		lines[1] = heading.Render(" ember")
 		return lines
 	}
-	return logoLines(partTime(m.cfg.LogoFlame, m.animT), partTime(m.cfg.LogoText, m.animT), showFlame, showWord, darkBackground())
+	t := partTime(m.cfg.Logo, m.animT)
+	return logoLines(t, t, showFlame, showWord, darkBackground())
 }
 
 // stillT is the fixed, good-looking frame a still logo is drawn at.
@@ -51,10 +53,10 @@ func partTime(mode string, t float64) float64 {
 	return stillT
 }
 
-// animated reports whether any visible part of the logo moves. The rule
-// under the header moves with it.
+// animated reports whether the logo moves. The rule under the header
+// moves with it.
 func (m Model) animated() bool {
-	return !plainLogo() && (m.cfg.LogoFlame == warm.LogoAnimated || m.cfg.LogoText == warm.LogoAnimated)
+	return !plainLogo() && m.cfg.Logo == warm.LogoAnimated
 }
 
 // logoTime is the time the rule under the header is drawn at.
