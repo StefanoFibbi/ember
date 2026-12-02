@@ -164,24 +164,10 @@ func (m *Model) settingsRows() []setting {
 				return m.updateConfig(func(c *warm.Config) { c.StopOnExit = i == 0 })
 			},
 		},
-		{
-			section: "Look",
-			label:   "Logo",
-			help:    "Animated: the flame in the header flickers and the word shimmers. Still: the same logo, not moving. Hidden: no logo, which leaves more room for the status and keys.",
-			options: []string{"animated", "still", "hidden"},
-			current: func(m *Model) int {
-				switch {
-				case m.cfg.HideLogo:
-					return 2
-				case m.cfg.StillLogo:
-					return 1
-				}
-				return 0
-			},
-			apply: func(m *Model, i int) error {
-				return m.updateConfig(func(c *warm.Config) { c.StillLogo, c.HideLogo = i == 1, i == 2 })
-			},
-		},
+		logoRow("Flame", "The flame at the left of the header. Animated: it flickers and sways. Still: the same flame, not moving. Hidden: no flame.",
+			func(c *warm.Config) *string { return &c.LogoFlame }),
+		logoRow("Text", "The word \"ember\" in the header. Animated: a heat shimmer passes over it. Still: the same word, not moving. Hidden: no word. Hiding both leaves more room for the status and keys.",
+			func(c *warm.Config) *string { return &c.LogoText }),
 		{
 			section: "Session list",
 			label:   "Hide sessions idle for",
@@ -213,6 +199,29 @@ func (m *Model) settingsRows() []setting {
 		rows = append(rows, setting{section: "", label: "Done", help: "Save and go to your sessions. Press s any time to change these.", finish: true})
 	}
 	return rows
+}
+
+var logoModes = []string{warm.LogoAnimated, warm.LogoStill, warm.LogoHidden}
+
+// logoRow is a Look setting for one part of the logo.
+func logoRow(label, help string, field func(c *warm.Config) *string) setting {
+	return setting{
+		section: "Look",
+		label:   label,
+		help:    help,
+		options: logoModes,
+		current: func(m *Model) int {
+			for i, v := range logoModes {
+				if v == *field(&m.cfg) {
+					return i
+				}
+			}
+			return 0
+		},
+		apply: func(m *Model, i int) error {
+			return m.updateConfig(func(c *warm.Config) { *field(c) = logoModes[i] })
+		},
+	}
 }
 
 func durLabels(ds []time.Duration) []string {

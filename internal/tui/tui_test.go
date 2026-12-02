@@ -251,15 +251,32 @@ func TestOldSessionsHidden(t *testing.T) {
 	}
 }
 
-func TestHiddenLogo(t *testing.T) {
+func TestLogoParts(t *testing.T) {
 	t.Setenv("EMBER_HOME", t.TempDir())
 	m := New(nil, Actions{})
-	m.cfg.HideLogo = true
 	m.width, m.height = 120, 20
+	width := func() int { return blockWidth(m.logo(true)) }
+	m.cfg.LogoFlame, m.cfg.LogoText = warm.LogoAnimated, warm.LogoAnimated
+	both := width()
+	m.cfg.LogoText = warm.LogoHidden
+	flameOnly := width()
+	m.cfg.LogoFlame, m.cfg.LogoText = warm.LogoHidden, warm.LogoStill
+	wordOnly := width()
+	if !(flameOnly < both && wordOnly < both && flameOnly > 0 && wordOnly > 0) {
+		t.Fatalf("widths: both %d, flame %d, word %d", both, flameOnly, wordOnly)
+	}
+	if m.animated() {
+		t.Error("animated with a hidden flame and a still word")
+	}
+	m.cfg.LogoText = warm.LogoHidden
 	if m.logo(true) != nil {
-		t.Fatal("logo drawn while hidden")
+		t.Fatal("logo drawn with both parts hidden")
 	}
 	if !strings.Contains(m.header(), "Sessions") {
 		t.Error("header lost the status when the logo is hidden")
+	}
+	// Colours aren't rendered in tests, so check the frame times instead.
+	if partTime(warm.LogoStill, 2.9) != stillT || partTime(warm.LogoAnimated, 2.9) != 2.9 {
+		t.Error("partTime doesn't fix still parts to one frame")
 	}
 }

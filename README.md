@@ -242,7 +242,8 @@ The first time you start `ember`, it opens a setup screen. Move with ↑/↓, ch
 | **Minimum cache hit** | A ping that reads less than this share from the cache counts as a miss, and warming stops. | 90% |
 | **Keep warm after ember closes** | No: closing ember stops all warming. Yes: sessions stay warm until their time runs out. | no |
 | **Stop when Claude Code exits** | Stop warming a session as soon as you quit it in Claude Code. | no |
-| **Logo** | Animated: the flame flickers and the word shimmers. Still: the same logo, not moving. Hidden: no logo, for more room in the header. | animated |
+| **Flame** | The flame in the header. Animated: it flickers and sways. Still: not moving. Hidden: no flame. | animated |
+| **Text** | The word "ember" in the header. Animated: a heat shimmer passes over it. Still: not moving. Hidden: no word. Hide both for more room in the header. | animated |
 | **Hide sessions idle for** | Sessions whose last activity is older than this are left out of the list (12h, 1d, 3d, 7d or never). Sessions kept warm or waiting on you always show; press `a` to show the hidden ones. | 3d |
 | **Check for updates** | When ember starts, ask GitHub in the background whether a newer release is out. See [Updating](#updating). | on |
 
@@ -413,8 +414,8 @@ Settings live in `~/.ember/config.json`. The setup screen (`s`) changes them for
 | `min_read_share` | `0.9` | A ping reading less than this share from the cache is a miss |
 | `keep_warm_after_quit` | `false` | Keep warming after the ember window closes |
 | `stop_on_exit` | `false` | Stop warming when the Claude Code process exits |
-| `still_logo` | `false` | Show a still logo instead of the animation |
-| `hide_logo` | `false` | Leave the logo out of the header entirely |
+| `logo_flame` | `"animated"` | The header's flame: `"animated"`, `"still"` or `"hidden"` |
+| `logo_text` | `"animated"` | The header's "ember" text: `"animated"`, `"still"` or `"hidden"` |
 | `hide_after` | `"3d"` | Hide sessions whose last activity is older than this (`"12h"`, `"1d"`, `"7d"`…; `"0s"` never hides). A session started a week ago but active 30 minutes ago still shows. Sessions being kept warm or waiting on you always show. Press `a` to show hidden ones |
 | `no_update_check` | `false` | Don't check GitHub for a newer ember when it starts |
 | `claude` | | Path to the `claude` command, if the warmer can't find it on its PATH |
@@ -498,7 +499,7 @@ The background warmer runs with a minimal PATH. Run `ember service install` agai
 Claude Code takes a few seconds to start, and a slow start can make the ping arrive after the cache expired. Raise *Ping before expiry* (`lead`) to 15 or 30 seconds. `~/.ember/pings.jsonl` shows how much each ping read from the cache.
 
 **The logo or lines look broken**
-Your terminal's font or line spacing may draw block characters with gaps. Set *Logo* to still or hidden, or set `NO_COLOR=1` for plain output. For the full effect, use a terminal with true colour.
+Your terminal's font or line spacing may draw block characters with gaps. Set *Flame* and *Text* to still or hidden, or set `NO_COLOR=1` for plain output. For the full effect, use a terminal with true colour.
 
 **Is a warmer running?**
 `ember service status` shows whether one runs and how many sessions it keeps warm.
