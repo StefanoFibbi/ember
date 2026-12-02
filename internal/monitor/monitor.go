@@ -190,7 +190,7 @@ func classify(s *Session, seenAt time.Time, now time.Time, completedFor time.Dur
 		detail = c.Pending[len(c.Pending)-1].Summary
 	case transcript.StatusDone:
 		state = Completed
-		detail = transcript.FirstLine(c.LastText, 120)
+		detail = transcript.PlainLine(c.LastText, 120)
 	}
 
 	if ev := s.Event; ev != nil && !ev.At.Before(c.LastActive.Add(-2*time.Second)) {

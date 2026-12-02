@@ -14,9 +14,10 @@ import (
 
 	"github.com/StefanoFibbi/ember/internal/monitor"
 	"github.com/StefanoFibbi/ember/internal/transcript"
+	"github.com/StefanoFibbi/ember/internal/warm"
 )
 
-const refreshEvery = 2 * time.Second
+const refreshEvery = time.Second
 
 type view int
 
@@ -24,12 +25,29 @@ const (
 	listView view = iota
 	sessionView
 	agentView
+	settingsView
+	helpView
 )
 
 // Model is the bubbletea model.
 type Model struct {
 	mon      *monitor.Monitor
 	hooksOK  bool
+	idleOff  bool // idleCompaction is false in Claude Code settings
+	store    *warm.Store
+	warmList map[string]warm.Entry
+	warmer   bool // background warmer is running
+	flash    string
+	picking  string // session id while choosing how long to keep it warm
+	act      Actions
+	setup    bool // first-run setup is showing
+	prevView view
+	setRow   int
+	helpFrom view      // the screen help was opened from
+	animT    float64   // logo animation time, in seconds
+	started  time.Time // when the UI started
+	pickIdx  int       // highlighted option in warm.Durations
+	cfg      warm.Config
 	sessions []*monitor.Session
 	err      error
 	cursor   int
@@ -43,20 +61,41 @@ type Model struct {
 }
 
 // New returns the initial model.
-func New(mon *monitor.Monitor, hooksInstalled bool) Model {
-	return Model{mon: mon, hooksOK: hooksInstalled, vp: viewport.New(80, 20)}
+func New(mon *monitor.Monitor, act Actions) Model {
+	m := Model{mon: mon, act: act, store: &warm.Store{}, vp: viewport.New(80, 20)}
+	m.cfg, _ = warm.LoadConfig()
+	m.refreshStatus()
+	return m
+}
+
+// Setup returns the model with the first-run setup screen open.
+func (m Model) Setup() Model {
+	m.openSettings(true)
+	return m
 }
 
 type scanMsg struct {
 	sessions []*monitor.Session
+	warm     map[string]warm.Entry
+	warmer   bool
 	err      error
 }
 type tickMsg time.Time
 
+// frameMsg advances the logo animation.
+type frameMsg time.Time
+
+const frameEvery = 90 * time.Millisecond
+
+func frame() tea.Cmd {
+	return tea.Tick(frameEvery, func(t time.Time) tea.Msg { return frameMsg(t) })
+}
+
 func (m Model) scan() tea.Cmd {
 	return func() tea.Msg {
 		s, err := m.mon.Scan()
-		return scanMsg{s, err}
+		w, _ := m.store.Load()
+		return scanMsg{sessions: s, warm: w, warmer: warm.Running(), err: err}
 	}
 }
 
@@ -65,19 +104,31 @@ func tick() tea.Cmd {
 }
 
 // Init starts the first scan and the refresh timer.
-func (m Model) Init() tea.Cmd { return tea.Batch(m.scan(), tick()) }
+func (m Model) Init() tea.Cmd { return tea.Batch(m.scan(), tick(), frame()) }
 
 // Update handles input and refreshes.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
-		m.vp.Width, m.vp.Height = msg.Width, msg.Height-3
+		m.vp.Width, m.vp.Height = msg.Width, max(3, msg.Height-headerHeight-1)
 		m.refreshDetail(false)
 	case tickMsg:
 		return m, tea.Batch(m.scan(), tick())
+	case frameMsg:
+		if m.cfg.StillLogo || plainLogo() {
+			// Check again later, in case the animation is turned back on.
+			return m, tea.Tick(time.Second, func(t time.Time) tea.Msg { return frameMsg(t) })
+		}
+		if m.started.IsZero() {
+			m.started = time.Time(msg)
+		}
+		m.animT = time.Time(msg).Sub(m.started).Seconds()
+		return m, frame()
 	case scanMsg:
 		m.sessions, m.err, m.lastScan = msg.sessions, msg.err, time.Now()
+		m.warmList, m.warmer = msg.warm, msg.warmer
+		m.cfg, _ = warm.LoadConfig()
 		if m.cursor >= len(m.sessions) {
 			m.cursor = max(0, len(m.sessions)-1)
 		}
@@ -95,11 +146,64 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if m.view == helpView {
+		switch k.String() {
+		case "esc", "?", "q", "left", "backspace":
+			m.view = m.helpFrom
+			m.refreshDetail(false)
+		case "ctrl+c":
+			return m, tea.Quit
+		default:
+			var cmd tea.Cmd
+			m.vp, cmd = m.vp.Update(k)
+			return m, cmd
+		}
+		return m, nil
+	}
+	if k.String() == "?" && m.picking == "" {
+		m.helpFrom = m.view
+		if m.view == settingsView {
+			m.helpFrom = settingsView
+		}
+		m.view = helpView
+		m.vp.SetContent(m.helpText())
+		m.vp.GotoTop()
+		return m, nil
+	}
+	if m.view == settingsView {
+		return m.settingsKey(k)
+	}
+	if m.picking != "" {
+		return m.pickKey(k)
+	}
 	switch k.String() {
 	case "ctrl+c", "q":
 		return m, tea.Quit
 	case "r":
 		return m, m.scan()
+	case "s":
+		m.openSettings(false)
+		return m, nil
+	case "w":
+		var s *monitor.Session
+		if m.view == listView {
+			s = m.current()
+		} else {
+			s = m.session()
+		}
+		if s != nil {
+			if e, ok := m.warmList[s.ID]; ok && e.Active() {
+				_ = m.store.Disable(s.ID)
+				m.flash = "Stopped warming " + clip(s.Title, 40)
+				return m, m.scan()
+			}
+			if msg := coldReason(m, s, time.Now()); msg != "" {
+				m.flash = msg
+				return m, nil
+			}
+			m.picking, m.flash, m.pickIdx = s.ID, "", defaultPick(time.Duration(m.cfg.MaxWarm))
+			m.refreshDetail(false)
+		}
 	}
 	switch m.view {
 	case listView:
@@ -162,6 +266,89 @@ func (m Model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// pickKey handles the duration picker shown after pressing w.
+func (m Model) pickKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
+	id := m.picking
+	var d time.Duration
+	switch key := k.String(); key {
+	case "esc", "w", "q":
+		m.picking = ""
+		m.refreshDetail(false)
+		return m, nil
+	case "left", "h", "up", "k", "shift+tab":
+		if m.pickIdx > 0 {
+			m.pickIdx--
+		}
+		return m, nil
+	case "right", "l", "down", "j", "tab":
+		if m.pickIdx < len(warm.Durations)-1 {
+			m.pickIdx++
+		}
+		return m, nil
+	case "enter", " ":
+		d = warm.Durations[m.pickIdx]
+	default:
+		if len(key) == 1 && key[0] >= '1' && int(key[0]-'1') < len(warm.Durations) {
+			d = warm.Durations[key[0]-'1']
+		} else {
+			return m, nil
+		}
+	}
+	m.picking = ""
+	title := id
+	for _, s := range m.sessions {
+		if s.ID == id {
+			title = s.Title
+		}
+	}
+	if err := m.store.Enable(id, d); err != nil {
+		m.flash = "Couldn't turn on warming: " + err.Error()
+	} else {
+		m.flash = fmt.Sprintf("Keeping %s warm until %s", clip(title, 40), time.Now().Add(d).Format("15:04"))
+	}
+	return m, m.scan()
+}
+
+func (m Model) pickerLine() string {
+	var opts []string
+	for i, d := range warm.Durations {
+		o := " " + shortDur(d) + " "
+		if i == m.pickIdx {
+			o = selected.Render(o)
+		}
+		opts = append(opts, o)
+	}
+	until := time.Now().Add(warm.Durations[m.pickIdx]).Format("15:04")
+	return heading.Render("Keep warm for: ") + strings.Join(opts, " ") +
+		"  until " + until
+}
+
+// defaultPick is the picker option that starts highlighted: the configured
+// max warm time, or the longest option that does not exceed it.
+func defaultPick(max time.Duration) int {
+	idx := 0
+	for i, d := range warm.Durations {
+		if d <= max {
+			idx = i
+		}
+	}
+	return idx
+}
+
+// coldReason explains why a session can't be kept warm right now, or
+// returns "" when it can.
+func coldReason(m Model, s *monitor.Session, now time.Time) string {
+	exp, _ := m.expiry(s)
+	if exp.IsZero() {
+		return clip(s.Title, 40) + " has no prompt cache yet. Send it a message first."
+	}
+	if !now.Before(exp) {
+		return fmt.Sprintf("The cache of %s already expired at %s. Warming it now would pay for a full rebuild, so send it a message first, then press w.",
+			clip(s.Title, 40), exp.Format("15:04"))
+	}
+	return ""
+}
+
 func (m *Model) current() *monitor.Session {
 	if m.cursor < len(m.sessions) {
 		return m.sessions[m.cursor]
@@ -179,7 +366,7 @@ func (m *Model) session() *monitor.Session {
 }
 
 func (m *Model) refreshDetail(top bool) {
-	if m.view == listView {
+	if m.view == listView || m.view == settingsView || m.view == helpView {
 		return
 	}
 	s := m.session()
@@ -236,39 +423,35 @@ func stateIcon(s monitor.State) string {
 
 // View renders the current screen.
 func (m Model) View() string {
+	head := m.header() + "\n"
 	switch m.view {
+	case settingsView:
+		return head + m.fit(m.settingsView(), "")
+	case helpView:
+		return head + m.fit(m.vp.View(), "")
 	case sessionView, agentView:
-		help := "↑/↓ sub-agent · enter open · pgup/pgdn scroll · esc back · q quit"
-		if m.view == agentView {
-			help = "pgup/pgdn scroll · esc back · q quit"
+		foot := ""
+		if m.picking != "" {
+			foot = m.pickerLine()
+		} else if m.flash != "" {
+			foot = heading.Render(clip(m.flash, max(10, m.width-2)))
 		}
-		return m.vp.View() + "\n" + dim.Render(help)
+		return head + m.fit(m.vp.View(), foot)
 	}
-	return m.listView()
+	return head + m.fit(m.listView(), "")
 }
 
 func (m Model) listView() string {
 	var b strings.Builder
 	now := time.Now()
-	counts := map[string]int{}
-	for _, s := range m.sessions {
-		switch {
-		case s.State.NeedsYou():
-			counts["need you"]++
-		case s.State == monitor.Working:
-			counts["working"]++
-		default:
-			counts["idle"]++
-		}
-	}
-	b.WriteString(heading.Render("ember") + "  " +
-		bold.Render(fmt.Sprintf("%d need you", counts["need you"])) +
-		dim.Render(fmt.Sprintf(" · %d working · %d idle", counts["working"], counts["idle"])) + "\n")
 	if !m.hooksOK {
-		b.WriteString(warnSt.Render("Live status is off: run `ember install` so approvals and finished turns show up right away.") + "\n")
+		b.WriteString(warnSt.Render(clip("Live status is off: press s and turn it on, so approvals and finished turns show up right away.", max(20, m.width-1))) + "\n")
+	}
+	if !m.warmer && m.activeWarm() > 0 {
+		b.WriteString(warnSt.Render(clip("The warmer isn't running, so nothing is being kept warm: press s and turn on the background warmer, or run `ember warmer` in another terminal.", max(20, m.width-1))) + "\n")
 	}
 	if m.err != nil {
-		b.WriteString(warnSt.Render("Error: "+m.err.Error()) + "\n")
+		b.WriteString(warnSt.Render(clip("Error: "+m.err.Error(), max(20, m.width-1))) + "\n")
 	}
 	b.WriteString("\n")
 
@@ -276,18 +459,23 @@ func (m Model) listView() string {
 	if w <= 0 {
 		w = 100
 	}
-	titleW := max(20, w-74)
-	header := fmt.Sprintf("  %-16s %-*s %-16s %6s  %-14s %s", "STATE", titleW, "SESSION", "PROJECT", "ACTIVE", "CACHE", "AGENTS")
-	b.WriteString(dim.Render(header) + "\n")
-
-	rows := max(1, m.height-8)
+	// Lines that aren't session rows: what's above, the header, the
+	// current session's detail, the message line, the picker
+	// and a gap.
+	fixed := strings.Count(b.String(), "\n") + 1 + 3 + 2
+	if m.picking != "" {
+		fixed++
+	}
+	rows := max(1, m.height-headerHeight-fixed)
 	start := 0
 	if m.cursor >= rows {
 		start = m.cursor - rows + 1
 	}
-	for i := start; i < len(m.sessions) && i < start+rows; i++ {
+	end := min(len(m.sessions), start+rows)
+
+	cells := make([][]string, 0, end-start)
+	for i := start; i < end; i++ {
 		s := m.sessions[i]
-		state := stateIcon(s.State) + " " + s.State.String()
 		agents := ""
 		if n := len(s.Subagents); n > 0 {
 			running := 0
@@ -301,9 +489,16 @@ func (m Model) listView() string {
 				agents += fmt.Sprintf(" (%d running)", running)
 			}
 		}
-		line := fmt.Sprintf("%-16s %-*s %-16s %6s  %-14s %s",
-			state, titleW, clip(s.Title, titleW), clip(projectName(s.Project), 16),
-			monitor.Ago(now, s.LastActive()), cacheShort(s.Conv, now), agents)
+		ttl, expires := m.cacheCols(s, now)
+		kept, next := m.warmCols(s, now)
+		cells = append(cells, []string{stateIcon(s.State) + " " + s.State.String(), s.Title, projectName(s.Project),
+			monitor.Ago(now, s.LastActive()), ttl, expires, kept, next, agents})
+	}
+	lay := layoutColumns(sessionColumns, cells, w-2)
+	b.WriteString(dim.Render("  "+lay.header()) + "\n")
+	for i := start; i < end; i++ {
+		s := m.sessions[i]
+		line := lay.row(cells[i-start])
 		if i == m.cursor {
 			b.WriteString(selected.Render("> " + line))
 		} else {
@@ -317,7 +512,12 @@ func (m Model) listView() string {
 	if s := m.current(); s != nil && s.Detail != "" {
 		b.WriteString("\n" + stateStyle(s.State).Render(clip(s.Detail, w-2)) + "\n")
 	}
-	b.WriteString("\n" + dim.Render("↑/↓ move · enter details · r refresh · q quit"))
+	if m.picking != "" {
+		b.WriteString("\n" + m.pickerLine() + "\n")
+	}
+	if m.flash != "" {
+		b.WriteString("\n" + heading.Render(m.flash))
+	}
 	return b.String()
 }
 
@@ -338,23 +538,24 @@ func (m Model) sessionDetail(s *monitor.Session) string {
 	kv("Branch", c.GitBranch)
 	kv("Model", c.Model)
 	kv("Active", monitor.Ago(now, s.LastActive())+" ago")
-	kv("Cache", cacheLong(c, now))
+	kv("Cache", m.cacheLong(s, now))
+	kv("Kept warm", m.warmLong(s, now))
 	kv("Resume", "cd "+shellPath(s.Project)+" && claude --resume "+s.ID)
 
 	if c.LastPrompt != "" {
-		b.WriteString("\n" + bold.Render("Your last prompt") + "\n" + wrap(transcript.FirstLine(c.LastPrompt, 400), m.width) + "\n")
+		b.WriteString("\n" + m.section("Your last prompt") + "\n" + wrap(transcript.FirstLine(c.LastPrompt, 400), m.width) + "\n")
 	}
 	if c.LastText != "" {
-		b.WriteString("\n" + bold.Render("Claude's last message") + "\n" + wrap(lastLines(c.LastText, 25), m.width) + "\n")
+		b.WriteString("\n" + m.section("Claude's last message") + "\n" + markdown(c.LastText, m.width) + "\n")
 	}
 	if len(c.Pending) > 0 {
-		b.WriteString("\n" + bold.Render("Waiting on") + "\n")
+		b.WriteString("\n" + m.section("Waiting on") + "\n")
 		for _, p := range c.Pending {
 			b.WriteString("  " + p.Name + "  " + dim.Render(p.Summary) + "\n")
 		}
 	}
 
-	b.WriteString("\n" + bold.Render(fmt.Sprintf("Sub-agents (%d)", len(s.Subagents))) + "\n")
+	b.WriteString("\n" + m.section(fmt.Sprintf("Sub-agents (%d)", len(s.Subagents))) + "\n")
 	if len(s.Subagents) == 0 {
 		b.WriteString(dim.Render("  none") + "\n")
 	}
@@ -396,8 +597,8 @@ func (m Model) agentDetail(s *monitor.Session, a monitor.Subagent) string {
 	kv("Tokens", fmt.Sprintf("%s in (%s from cache) · %s out", kTokens(c.TotalUsage.Context()), kTokens(c.TotalUsage.CacheRead), kTokens(c.TotalUsage.Output)))
 	kv("File", c.Path)
 
-	b.WriteString("\n" + bold.Render("Task") + "\n" + wrap(c.FirstPrompt, m.width) + "\n")
-	b.WriteString("\n" + bold.Render(fmt.Sprintf("Tool calls (%d)", len(c.Tools))) + "\n")
+	b.WriteString("\n" + m.section("Task") + "\n" + markdown(c.FirstPrompt, m.width) + "\n")
+	b.WriteString("\n" + m.section(fmt.Sprintf("Tool calls (%d)", len(c.Tools))) + "\n")
 	for _, t := range c.Tools {
 		mark := "✓"
 		if !t.Done {
@@ -412,39 +613,48 @@ func (m Model) agentDetail(s *monitor.Session, a monitor.Subagent) string {
 		if a.Running {
 			title = "Latest message"
 		}
-		b.WriteString("\n" + bold.Render(title) + "\n" + wrap(c.LastText, m.width) + "\n")
+		b.WriteString("\n" + m.section(title) + "\n" + markdown(c.LastText, m.width) + "\n")
 	}
 	return b.String()
 }
 
 // ---- helpers ----
 
-func cacheShort(c *transcript.Conversation, now time.Time) string {
-	exp := c.CacheExpiresAt()
-	if exp.IsZero() {
-		return ""
+func (m Model) expiry(s *monitor.Session) (time.Time, string) {
+	if e, ok := m.warmList[s.ID]; ok {
+		return warm.Expiry(s.Conv, e)
 	}
-	size := kTokens(c.LastUsage.Context())
-	if now.After(exp) {
-		return "cold " + size
-	}
-	return fmt.Sprintf("warm %dm %s", int(exp.Sub(now).Minutes())+1, size)
+	return s.Conv.CacheExpiresAt(), s.Conv.CacheTTL
 }
 
-func cacheLong(c *transcript.Conversation, now time.Time) string {
-	exp := c.CacheExpiresAt()
+// cacheCols returns the TTL and "expires in" columns.
+func (m Model) cacheCols(s *monitor.Session, now time.Time) (string, string) {
+	exp, ttl := m.expiry(s)
 	if exp.IsZero() {
-		return "no cache recorded"
+		return "", ""
 	}
-	ttl := c.CacheTTL
 	if ttl == "" {
 		ttl = "5m"
 	}
-	size := kTokens(c.LastUsage.Context())
-	if now.After(exp) {
-		return fmt.Sprintf("cold since %s (%s TTL). The next turn re-caches about %s tokens.", exp.Local().Format("15:04"), ttl, size)
+	if !now.Before(exp) {
+		return ttl, "cold"
 	}
-	return fmt.Sprintf("warm for %dm more, until %s (%s TTL, %s tokens)", int(exp.Sub(now).Minutes())+1, exp.Local().Format("15:04"), ttl, size)
+	return ttl, countdown(exp.Sub(now))
+}
+
+func (m Model) cacheLong(s *monitor.Session, now time.Time) string {
+	exp, ttl := m.expiry(s)
+	if exp.IsZero() {
+		return "no cache recorded"
+	}
+	if ttl == "" {
+		ttl = "5m"
+	}
+	size := kTokens(s.Conv.LastUsage.Context())
+	if !now.Before(exp) {
+		return fmt.Sprintf("%s TTL · cold since %s · the next turn re-caches about %s tokens", ttl, exp.Local().Format("15:04:05"), size)
+	}
+	return fmt.Sprintf("%s TTL · expires in %s (at %s) · %s tokens", ttl, countdown(exp.Sub(now)), exp.Local().Format("15:04:05"), size)
 }
 
 func kTokens(n int) string {
@@ -480,17 +690,161 @@ func clip(s string, n int) string {
 	return string(r[:n-1]) + "…"
 }
 
-func lastLines(s string, n int) string {
-	lines := strings.Split(strings.TrimSpace(s), "\n")
-	if len(lines) > n {
-		lines = append([]string{"…"}, lines[len(lines)-n:]...)
-	}
-	return strings.Join(lines, "\n")
-}
-
 func wrap(s string, width int) string {
 	if width <= 10 {
 		width = 100
 	}
 	return lipgloss.NewStyle().Width(width - 2).PaddingLeft(2).Render(strings.TrimSpace(s))
+}
+
+func (m Model) activeWarm() int {
+	n := 0
+	for _, e := range m.warmList {
+		if e.Active() {
+			n++
+		}
+	}
+	return n
+}
+
+// warmCols returns the "kept warm" and "next ping" columns.
+func (m Model) warmCols(s *monitor.Session, now time.Time) (string, string) {
+	e, ok := m.warmList[s.ID]
+	if !ok {
+		return "no", ""
+	}
+	if !e.Active() {
+		if now.Sub(e.Stopped) < 24*time.Hour && e.StopReason != "turned off" {
+			return "stopped", ""
+		}
+		return "no", ""
+	}
+	kept := "until " + e.Until.Local().Format("15:04")
+	if !m.warmer {
+		return kept, "not running"
+	}
+	p := warm.Plan(m.cfg, e, s, now)
+	switch p.Action {
+	case "wait":
+		if p.PingAt.After(e.Until) {
+			return kept, "none left"
+		}
+		return kept, countdown(p.PingAt.Sub(now))
+	case "ping":
+		return kept, "now"
+	case "skip":
+		return kept, "busy"
+	default:
+		return kept, "stopping"
+	}
+}
+
+func (m Model) warmLong(s *monitor.Session, now time.Time) string {
+	e, ok := m.warmList[s.ID]
+	if !ok {
+		return "no · press w to keep this session's cache warm while you're away"
+	}
+	stats := ""
+	if e.Pings > 0 {
+		stats = fmt.Sprintf(" · %d pings so far, $%.2f API-equivalent", e.Pings, e.CostUSD)
+	}
+	if !e.Active() {
+		return fmt.Sprintf("no, stopped at %s: %s%s", e.Stopped.Local().Format("15:04"), e.StopReason, stats)
+	}
+	pad := "\n" + strings.Repeat(" ", 10)
+	out := fmt.Sprintf("yes, until %s (%s left)%s", e.Until.Local().Format("15:04"), shortDur(e.Until.Sub(now)), stats)
+	p := warm.Plan(m.cfg, e, s, now)
+	switch p.Action {
+	case "wait", "ping":
+		if p.Remaining == 0 {
+			out += pad + fmt.Sprintf("No more pings: the cache lasts until %s, past the time limit.", p.ExpiresAt.Local().Format("15:04"))
+		} else {
+			when := fmt.Sprintf("in %s (at %s)", countdown(p.PingAt.Sub(now)), p.PingAt.Local().Format("15:04:05"))
+			if p.Action == "ping" {
+				when = "now"
+			}
+			out += pad + fmt.Sprintf("Next ping %s, %s before the cache expires, then every %s while idle (about %d more before %s).",
+				when, countdown(time.Duration(m.cfg.Lead)), exactDur(p.Interval), p.Remaining, e.Until.Local().Format("15:04"))
+		}
+	case "skip":
+		out += pad + "Claude is working, so its own requests keep the cache warm. Pings resume when it stops."
+	}
+	if !m.warmer {
+		out += pad + warnSt.Render("The warmer isn't running: press s and turn on the background warmer.")
+	}
+	if !m.idleOff && s.Conv.CacheTTL == "1h" && s.Conv.LastUsage.Context() >= 100_000 {
+		out += pad + dim.Render("Claude Code may compact this conversation after about an hour idle. Set \"idleCompaction\": false to keep its full history.")
+	}
+	return out
+}
+
+func plural(n int) string {
+	if n == 1 {
+		return ""
+	}
+	return "s"
+}
+
+func shortDur(d time.Duration) string {
+	if d < 0 {
+		d = 0
+	}
+	h := int(d.Hours())
+	mnt := int(d.Minutes()) % 60
+	if h > 0 && mnt == 0 {
+		return fmt.Sprintf("%dh", h)
+	}
+	if h > 0 {
+		return fmt.Sprintf("%dh%02dm", h, mnt)
+	}
+	return fmt.Sprintf("%dm", mnt)
+}
+
+// countdown formats a duration as "1h02m", "41m" or "4m12s".
+func countdown(d time.Duration) string {
+	if d < 0 {
+		d = 0
+	}
+	d = d.Round(time.Second)
+	h, mnt, sec := int(d.Hours()), int(d.Minutes())%60, int(d.Seconds())%60
+	switch {
+	case h > 0:
+		return fmt.Sprintf("%dh%02dm", h, mnt)
+	case mnt >= 10:
+		return fmt.Sprintf("%dm", mnt)
+	case mnt > 0:
+		return fmt.Sprintf("%dm%02ds", mnt, sec)
+	default:
+		return fmt.Sprintf("%ds", sec)
+	}
+}
+
+// exactDur formats a duration without dropping seconds, like "59m50s".
+func exactDur(d time.Duration) string {
+	d = d.Round(time.Second)
+	h, mnt, sec := int(d.Hours()), int(d.Minutes())%60, int(d.Seconds())%60
+	out := ""
+	if h > 0 {
+		out += fmt.Sprintf("%dh", h)
+	}
+	if mnt > 0 {
+		out += fmt.Sprintf("%dm", mnt)
+	}
+	if sec > 0 || out == "" {
+		out += fmt.Sprintf("%ds", sec)
+	}
+	return out
+}
+
+// section renders a section title followed by a rule across the screen.
+func (m Model) section(title string) string {
+	w := m.width
+	if w <= 0 {
+		w = 100
+	}
+	rule := w - lipgloss.Width(title) - 4
+	if rule < 0 {
+		rule = 0
+	}
+	return heading.Render(title) + " " + dim.Render(strings.Repeat("─", rule))
 }
