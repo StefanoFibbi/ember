@@ -1,0 +1,108 @@
+# GoReleaser builds ember's release binaries and publishes them. It runs
+# from .github/workflows/release.yml when a version tag (v1.2.3) is pushed.
+# Try it locally without publishing: goreleaser release --snapshot --clean
+version: 2
+
+project_name: ember
+
+before:
+  hooks:
+    - go mod tidy
+    - go test ./...
+
+builds:
+  - id: ember
+    main: ./cmd/ember
+    binary: ember
+    env:
+      - CGO_ENABLED=0
+    goos: [darwin, linux, windows]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags:
+      - -s -w -X main.version={{ .Version }}
+
+archives:
+  - id: ember
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    name_template: "ember_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - README.md
+
+checksum:
+  name_template: checksums.txt
+
+# Debian/Ubuntu and Fedora/RHEL packages, attached to the release.
+nfpms:
+  - id: ember
+    package_name: ember
+    file_name_template: "ember_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    homepage: https://github.com/StefanoFibbi/ember
+    description: See your Claude Code sessions, what they need from you, and keep their prompt caches warm.
+    maintainer: Stefano Fibbi
+    formats: [deb, rpm]
+    bindir: /usr/bin
+
+changelog:
+  sort: asc
+  filters:
+    exclude: ["^docs:", "^test:", "^Merge "]
+
+release:
+  github:
+    owner: StefanoFibbi
+    name: ember
+
+# `brew install stefanofibbi/tap/ember` (macOS and Linux). GoReleaser
+# writes the cask to the StefanoFibbi/homebrew-tap repository, using the
+# HOMEBREW_TAP_TOKEN secret.
+homebrew_casks:
+  - name: ember
+    ids: [ember]
+    binaries: [ember]
+    homepage: https://github.com/StefanoFibbi/ember
+    description: See your Claude Code sessions, what they need from you, and keep their prompt caches warm
+    directory: Casks
+    repository:
+      owner: StefanoFibbi
+      name: homebrew-tap
+      branch: main
+      token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
+    commit_author:
+      name: ember-release-bot
+      email: noreply@github.com
+    commit_msg_template: "ember {{ .Tag }}"
+    caveats: |
+      Run `ember` to open the session list and finish setup.
+      Already used ember's hooks or background warmer from an older install? Turn them off and on
+      again in ember's settings (press s) so they point at Homebrew's ember.
+    hooks:
+      post:
+        # ember isn't signed by Apple yet: let macOS run it without the
+        # "can't be opened" prompt.
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/ember"]
+          end
+
+# `scoop bucket add ember https://github.com/StefanoFibbi/homebrew-tap`, then
+# `scoop install ember` (Windows). The manifest lives in the same repository
+# as the Homebrew tap, under bucket/.
+scoops:
+  - name: ember
+    ids: [ember]
+    homepage: https://github.com/StefanoFibbi/ember
+    description: See your Claude Code sessions, what they need from you, and keep their prompt caches warm.
+    directory: bucket
+    repository:
+      owner: StefanoFibbi
+      name: homebrew-tap
+      branch: main
+      token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
+    commit_author:
+      name: ember-release-bot
+      email: noreply@github.com
+    commit_msg_template: "Scoop: ember {{ .Tag }}"

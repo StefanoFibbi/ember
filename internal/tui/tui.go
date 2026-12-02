@@ -38,26 +38,28 @@ type Model struct {
 	warmList map[string]warm.Entry
 	warmer   bool // background warmer is running
 	flash    string
-	picking  string // session id while choosing how long to keep it warm
-	act      Actions
-	setup    bool // first-run setup is showing
-	prevView view
-	setRow   int
-	helpFrom view      // the screen help was opened from
-	animT    float64   // logo animation time, in seconds
-	started  time.Time // when the UI started
-	pickIdx  int       // highlighted option in warm.Durations
-	cfg      warm.Config
-	sessions []*monitor.Session
-	err      error
-	cursor   int
-	view     view
-	open     string // session id shown in detail views
-	agentIdx int
-	vp       viewport.Model
-	width    int
-	height   int
-	lastScan time.Time
+	// updateNote says a newer ember is out, and how to get it.
+	updateNote string
+	picking    string // session id while choosing how long to keep it warm
+	act        Actions
+	setup      bool // first-run setup is showing
+	prevView   view
+	setRow     int
+	helpFrom   view      // the screen help was opened from
+	animT      float64   // logo animation time, in seconds
+	started    time.Time // when the UI started
+	pickIdx    int       // highlighted option in warm.Durations
+	cfg        warm.Config
+	sessions   []*monitor.Session
+	err        error
+	cursor     int
+	view       view
+	open       string // session id shown in detail views
+	agentIdx   int
+	vp         viewport.Model
+	width      int
+	height     int
+	lastScan   time.Time
 }
 
 // New returns the initial model.
@@ -104,7 +106,20 @@ func tick() tea.Cmd {
 }
 
 // Init starts the first scan and the refresh timer.
-func (m Model) Init() tea.Cmd { return tea.Batch(m.scan(), tick(), frame()) }
+func (m Model) Init() tea.Cmd { return tea.Batch(m.scan(), tick(), frame(), m.checkUpdate()) }
+
+// updateMsg carries the result of the startup update check.
+type updateMsg string
+
+// checkUpdate asks for a newer release in the background, once, when ember
+// starts. It never blocks the UI.
+func (m Model) checkUpdate() tea.Cmd {
+	f := m.act.CheckUpdate
+	if f == nil || m.cfg.NoUpdateCheck {
+		return nil
+	}
+	return func() tea.Msg { return updateMsg(f()) }
+}
 
 // Update handles input and refreshes.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -115,6 +130,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.refreshDetail(false)
 	case tickMsg:
 		return m, tea.Batch(m.scan(), tick())
+	case updateMsg:
+		if !m.cfg.NoUpdateCheck {
+			m.updateNote = string(msg)
+		}
 	case frameMsg:
 		if m.cfg.StillLogo || plainLogo() {
 			// Check again later, in case the animation is turned back on.
@@ -444,6 +463,9 @@ func (m Model) View() string {
 func (m Model) listView() string {
 	var b strings.Builder
 	now := time.Now()
+	if m.updateNote != "" {
+		b.WriteString(heading.Render(clip(m.updateNote, max(20, m.width-1))) + "\n")
+	}
 	if !m.hooksOK {
 		b.WriteString(warnSt.Render(clip("Live status is off: press s and turn it on, so approvals and finished turns show up right away.", max(20, m.width-1))) + "\n")
 	}

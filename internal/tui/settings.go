@@ -22,6 +22,9 @@ type Actions struct {
 	ServiceSupported bool
 	ServiceInstalled func() bool
 	SetService       func(on bool) error
+	// CheckUpdate asks for a newer ember release and returns the line to
+	// show, or "" when ember is up to date or the check is off.
+	CheckUpdate func() string
 }
 
 func call(f func() bool) bool { return f != nil && f() }
@@ -167,6 +170,19 @@ func (m *Model) settingsRows() []setting {
 			current: func(m *Model) int { return boolIdx(!m.cfg.StillLogo) },
 			apply: func(m *Model, i int) error {
 				return m.updateConfig(func(c *warm.Config) { c.StillLogo = i == 1 })
+			},
+		},
+		{
+			section: "Updates",
+			label:   "Check for updates",
+			help:    "When ember starts, it asks GitHub (in the background, for at most 3 seconds) whether a newer release is out, and shows a line on the session list if so. Nothing about you or your sessions is sent.",
+			options: onOff,
+			current: func(m *Model) int { return boolIdx(!m.cfg.NoUpdateCheck) },
+			apply: func(m *Model, i int) error {
+				if i == 1 {
+					m.updateNote = ""
+				}
+				return m.updateConfig(func(c *warm.Config) { c.NoUpdateCheck = i == 1 })
 			},
 		},
 	}

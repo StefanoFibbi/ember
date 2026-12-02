@@ -39,21 +39,77 @@ ember watches all your sessions in one terminal and, for the sessions you pick, 
 
 ## Install
 
-You need three things:
-
-| | Why | Check |
-| --- | --- | --- |
-| [Claude Code](https://code.claude.com/docs) | ember reads its sessions and uses it to ping them | `claude --version` |
-| [Go](https://go.dev/dl/) 1.24.7 or later | to build ember (Go 1.21 or later downloads the right version by itself) | `go version` |
-| Git, with access to this repository | to download the code | `git --version` |
+You need [Claude Code](https://code.claude.com/docs) (`claude --version`). ember is a single program with no other dependencies: you don't need Go.
 
 ember works in any modern terminal. It looks best in one with true colour, such as iTerm2, Ghostty, kitty, WezTerm or Windows Terminal. macOS Terminal works too, with slightly flatter colours.
 
-> This repository is private, so Git needs to be signed in to GitHub. The easiest way is the GitHub CLI: `gh auth login`, then `gh auth setup-git`. SSH keys work too: clone with `git@github.com:StefanoFibbi/ember.git` instead.
+### macOS and Linux: Homebrew
 
-Pick your platform:
+```bash
+brew install stefanofibbi/tap/ember
+ember
+```
 
-<details open>
+The first run opens the [setup screen](#first-run). On macOS, turn on **Background warmer** there and the warmer starts at login as a launchd agent (`dev.ember.warmer`), logging to `~/.ember/warmer.log`. On Linux, see [a background warmer on Linux](#a-background-warmer-on-linux).
+
+### Windows: Scoop
+
+```powershell
+scoop bucket add ember https://github.com/StefanoFibbi/homebrew-tap
+scoop install ember
+ember
+```
+
+Turn on **Background warmer** in the setup screen and ember adds itself to your login items (the `Run` key in the registry, for your user only, no administrator rights needed). At login a console window may flash for a moment; after that the warmer runs without a window and logs to `%USERPROFILE%\.ember\warmer.log`.
+
+Good to know on Windows:
+
+- `~/.claude` and `~/.ember` in this README mean `%USERPROFILE%\.claude` and `%USERPROFILE%\.ember`.
+- ember's hooks run `ember.exe` directly, with no shell in between, so they work whether Claude Code uses Git Bash or PowerShell.
+
+### Without a package manager
+
+Every [release](https://github.com/StefanoFibbi/ember/releases/latest) has ready-made downloads for macOS, Linux and Windows (Intel/AMD and ARM):
+
+| File | For |
+| --- | --- |
+| `ember_<version>_darwin_arm64.tar.gz` / `_darwin_amd64` | macOS (Apple silicon / Intel) |
+| `ember_<version>_linux_amd64.tar.gz` / `_linux_arm64` | Linux, any distribution |
+| `ember_<version>_linux_amd64.deb` / `.rpm` | Debian, Ubuntu / Fedora, RHEL: `sudo apt install ./ember_*.deb` or `sudo dnf install ./ember_*.rpm` |
+| `ember_<version>_windows_amd64.zip` / `_windows_arm64` | Windows |
+
+Unpack the archive and put `ember` (`ember.exe` on Windows) in a folder on your PATH, such as `/usr/local/bin` or `~/.local/bin`. On macOS, a file downloaded with a browser is blocked the first time you run it because ember isn't signed by Apple yet; clear that with `xattr -d com.apple.quarantine ember` (Homebrew does this for you). `checksums.txt` lists each file's SHA-256.
+
+### A background warmer on Linux
+
+ember doesn't install a background service on Linux yet. You can run `ember warmer` in a spare terminal, or let systemd run it for your user. Set `ExecStart` to where ember is (`command -v ember` shows it):
+
+```bash
+mkdir -p ~/.config/systemd/user
+cat > ~/.config/systemd/user/ember-warmer.service <<'EOF'
+[Unit]
+Description=ember warmer: keeps Claude Code prompt caches warm
+
+[Service]
+ExecStart=/home/linuxbrew/.linuxbrew/bin/ember warmer
+Restart=on-failure
+# Where claude lives: ~/.local/bin for the native installer
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+
+[Install]
+WantedBy=default.target
+EOF
+systemctl --user daemon-reload
+systemctl --user enable --now ember-warmer
+```
+
+ember shows the warmer as running as soon as it starts. Its log is in `journalctl --user -u ember-warmer`.
+
+### Building from source
+
+Only needed to work on ember, or for a version that isn't released yet. You need [Go](https://go.dev/dl/) 1.24.7 or later (Go 1.21 or later downloads the right version by itself) and Git.
+
+<details>
 <summary><b>macOS</b></summary>
 
 **1. Install Go and Git.** With [Homebrew](https://brew.sh):
@@ -127,28 +183,7 @@ source ~/.bashrc
 ember
 ```
 
-**5. Optional: a background warmer.** ember doesn't install a background service on Linux yet. You can run `ember warmer` in a spare terminal, or let systemd run it for your user:
-
-```bash
-mkdir -p ~/.config/systemd/user
-cat > ~/.config/systemd/user/ember-warmer.service <<'EOF'
-[Unit]
-Description=ember warmer: keeps Claude Code prompt caches warm
-
-[Service]
-ExecStart=%h/go/bin/ember warmer
-Restart=on-failure
-# Where claude lives: ~/.local/bin for the native installer
-Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
-
-[Install]
-WantedBy=default.target
-EOF
-systemctl --user daemon-reload
-systemctl --user enable --now ember-warmer
-```
-
-ember shows the warmer as running as soon as it starts. Its log is in `journalctl --user -u ember-warmer`.
+For a background warmer, see [a background warmer on Linux](#a-background-warmer-on-linux), with `ExecStart=%h/go/bin/ember warmer`.
 
 </details>
 
@@ -180,23 +215,17 @@ This puts `ember.exe` in `%USERPROFILE%\go\bin`. The Go installer adds that fold
 ember
 ```
 
-Turn on **Background warmer** in the setup screen and ember adds itself to your login items (the `Run` key in the registry, for your user only, no administrator rights needed). At login a console window may flash for a moment; after that the warmer runs without a window and logs to `%USERPROFILE%\.ember\warmer.log`.
-
-Good to know on Windows:
-
-- `~/.claude` and `~/.ember` in this README mean `%USERPROFILE%\.claude` and `%USERPROFILE%\.ember`.
-- ember's hooks run `ember.exe` directly, with no shell in between, so they work whether Claude Code uses Git Bash or PowerShell.
-
 </details>
 
-### Installing with `go install` only
+#### Installing with `go install` only
 
-If Git can reach the repository, you can skip the clone:
+You can also skip the clone:
 
 ```bash
-go env -w GOPRIVATE=github.com/StefanoFibbi/*   # the repository is private
 go install github.com/StefanoFibbi/ember/cmd/ember@latest
 ```
+
+A build from source reports its version as `dev` and doesn't check for updates.
 
 ## First run
 
@@ -213,6 +242,7 @@ The first time you start `ember`, it opens a setup screen. Move with ↑/↓, ch
 | **Keep warm after ember closes** | No: closing ember stops all warming. Yes: sessions stay warm until their time runs out. | no |
 | **Stop when Claude Code exits** | Stop warming a session as soon as you quit it in Claude Code. | no |
 | **Animated logo** | The flame flickers and the word shimmers. | on |
+| **Check for updates** | When ember starts, ask GitHub in the background whether a newer release is out. See [Updating](#updating). | on |
 
 Press `s` any time to come back here, or run `ember setup`. Sessions pick up the hooks when they start or resume.
 
@@ -309,11 +339,12 @@ Below the table, ember shows for each session what an hour of warming costs, wha
 | `ember service install` / `uninstall` / `status` | Run the warmer in the background, starting at login (macOS and Windows) |
 | `ember cost [--json] [--days N]` | The cost report. Also `ember --cost-report` |
 | `ember config` | Show the settings and where they live |
+| `ember update` | Check whether a newer ember is out, and how to get it |
 | `ember install` / `ember uninstall` | Add or remove the live status hooks |
 | `ember -h`, `ember --help` | Help: commands, keys, states and columns |
 | `ember --version` | The version |
 
-`ember` and `ember ls` take `--days N` to include sessions active in the last N days (default 7).
+`ember` and `ember ls` take `--days N` to include sessions active in the last N days (default 7). `ember` also takes `--no-update-check` to skip the update check once.
 
 ## Configuration
 
@@ -327,6 +358,7 @@ Settings live in `~/.ember/config.json`. The setup screen (`s`) changes them for
 | `keep_warm_after_quit` | `false` | Keep warming after the ember window closes |
 | `stop_on_exit` | `false` | Stop warming when the Claude Code process exits |
 | `still_logo` | `false` | Show a still logo instead of the animation |
+| `no_update_check` | `false` | Don't check GitHub for a newer ember when it starts |
 | `claude` | | Path to the `claude` command, if the warmer can't find it on its PATH |
 
 Environment variables:
@@ -336,16 +368,27 @@ Environment variables:
 | `CLAUDE_CONFIG_DIR` | Where Claude Code keeps its settings and sessions (default `~/.claude`); ember follows it |
 | `EMBER_HOME` | Where ember keeps its own files (default `~/.ember`) |
 | `NO_COLOR` | Plain output with no colours or animation |
+| `EMBER_NO_UPDATE_CHECK` | Set to `1` to never check for updates |
 
-Files ember writes, all in `~/.ember`: `config.json` (settings), `warm.json` (which sessions are kept warm), `events.jsonl` (hook events), `pings.jsonl` (every ping and its cost), `warmer.log` (the background warmer's log) and `seen.json` (which finished turns you've opened).
+Files ember writes, all in `~/.ember`: `config.json` (settings), `warm.json` (which sessions are kept warm), `events.jsonl` (hook events), `pings.jsonl` (every ping and its cost), `warmer.log` (the background warmer's log), `update.json` (the last update check) and `seen.json` (which finished turns you've opened).
 
 ## Updating
 
-```bash
-cd ember
-git pull
-go install ./cmd/ember
+Each time it starts, ember asks GitHub whether a newer release is out. The check runs in the background with a 3-second limit, so it never slows ember down or fails when you're offline, and it sends nothing about you or your sessions. When there is one, the session list shows a line like:
+
 ```
+ember v0.3.0 is out (you have 0.2.0). To upgrade: brew upgrade ember
+```
+
+`ember update` does the same check on demand. Turn it off in the settings (`s`, **Check for updates**), with `"no_update_check": true` in `~/.ember/config.json`, or with `EMBER_NO_UPDATE_CHECK=1`.
+
+| Installed with | Upgrade |
+| --- | --- |
+| Homebrew | `brew upgrade ember` |
+| Scoop | `scoop update ember` |
+| .deb / .rpm | Download the new package and install it the same way |
+| Archive | Replace the `ember` file with the new one |
+| Source | `git pull && go install ./cmd/ember` |
 
 Then restart the background warmer so it runs the new version:
 
@@ -353,7 +396,9 @@ Then restart the background warmer so it runs the new version:
 | --- | --- |
 | macOS | `ember service install` |
 | Linux (systemd) | `systemctl --user restart ember-warmer` |
-| Windows | Windows can't replace a program that is running, so stop the warmer first: `ember service uninstall`, then `go install ./cmd/ember`, then `ember service install` |
+| Windows | Windows can't replace a program that is running, so stop the warmer first: `ember service uninstall`, then upgrade, then `ember service install` |
+
+ember's hooks and background warmer point at Homebrew's or Scoop's stable link to ember, not at the versioned folder, so they keep working after an upgrade. If you set them up with an ember built from source and then switch to Homebrew or Scoop, turn **Live status** and **Background warmer** off and on again in the settings once.
 
 ## Uninstalling
 
@@ -365,7 +410,7 @@ Remove the background warmer and the hooks first, then the program and its files
 ember service uninstall      # macOS: the launchd agent
 systemctl --user disable --now ember-warmer && rm ~/.config/systemd/user/ember-warmer.service   # Linux, if you set it up
 ember uninstall              # the hooks in ~/.claude/settings.json
-rm "$(command -v ember)"
+rm "$(command -v ember)"     # or: brew uninstall ember
 rm -rf ~/.ember
 ```
 
@@ -374,7 +419,7 @@ rm -rf ~/.ember
 ```powershell
 ember service uninstall
 ember uninstall
-Remove-Item (Get-Command ember).Source
+Remove-Item (Get-Command ember).Source      # or: scoop uninstall ember
 Remove-Item -Recurse "$env:USERPROFILE\.ember"
 ```
 
@@ -418,3 +463,22 @@ go build ./cmd/ember
 ```
 
 `spike/warm-test.sh` checks by hand that pinging a forked copy of a session refreshes its cache; see the script header.
+
+## Releasing
+
+Push a version tag and GitHub Actions does the rest:
+
+```bash
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+`.github/workflows/release.yml` runs only on `v*` tags. It runs the tests, builds ember for macOS, Linux and Windows with [GoReleaser](https://goreleaser.com) (`.goreleaser.yaml`), publishes a GitHub release with the archives, `.deb`/`.rpm` packages and checksums, and updates the Homebrew cask and Scoop manifest in [StefanoFibbi/homebrew-tap](https://github.com/StefanoFibbi/homebrew-tap). The tag sets the version that `ember --version` prints and the update check compares.
+
+One-time setup:
+
+1. Create a **public** repository named `homebrew-tap` under StefanoFibbi, with a README so it has a `main` branch.
+2. Create a [fine-grained personal access token](https://github.com/settings/personal-access-tokens/new) with access to only `StefanoFibbi/homebrew-tap` and the permission **Contents: Read and write**.
+3. Add it to this repository as an Actions secret named `HOMEBREW_TAP_TOKEN` (*Settings > Secrets and variables > Actions > New repository secret*).
+
+Try a release locally without publishing anything: `goreleaser release --snapshot --clean` (the files land in `dist/`).
