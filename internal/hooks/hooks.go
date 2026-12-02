@@ -1,0 +1,201 @@
+// Package hooks adds and removes ember's hook entries in Claude Code's user
+// settings (~/.claude/settings.json), leaving every other setting alone.
+package hooks
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// Events are the Claude Code hook events ember listens to.
+var Events = []string{
+	"SessionStart",
+	"UserPromptSubmit",
+	"PermissionRequest",
+	"Notification",
+	"PostToolUse",
+	"Stop",
+	"StopFailure",
+	"SessionEnd",
+}
+
+// marker identifies ember's own hook commands.
+const marker = " hook --ember"
+
+// SettingsPath is Claude Code's user settings file.
+func SettingsPath() string {
+	if d := os.Getenv("CLAUDE_CONFIG_DIR"); d != "" {
+		return filepath.Join(d, "settings.json")
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".claude", "settings.json")
+}
+
+// Command is the hook command line for the given ember binary.
+func Command(bin string) string { return shellQuote(bin) + marker }
+
+// Install adds ember's hooks to the settings file at path, replacing any
+// earlier ember entries. It writes a timestamped backup first and returns
+// the backup path ("" when the file did not exist).
+func Install(path, bin string) (backup string, err error) {
+	return rewrite(path, func(hooks map[string]any) {
+		removeOurs(hooks)
+		for _, ev := range Events {
+			list, _ := hooks[ev].([]any)
+			list = append(list, map[string]any{
+				"hooks": []any{map[string]any{
+					"type":    "command",
+					"command": Command(bin),
+					"async":   true,
+					"timeout": 10,
+				}},
+			})
+			hooks[ev] = list
+		}
+	})
+}
+
+// Uninstall removes ember's hooks from the settings file at path.
+func Uninstall(path string) (backup string, err error) {
+	return rewrite(path, removeOurs)
+}
+
+// Installed reports whether every ember hook is present in the settings file.
+func Installed(path string) bool {
+	settings, err := load(path)
+	if err != nil {
+		return false
+	}
+	hooks, _ := settings["hooks"].(map[string]any)
+	for _, ev := range Events {
+		if !hasOurs(hooks[ev]) {
+			return false
+		}
+	}
+	return true
+}
+
+func rewrite(path string, edit func(map[string]any)) (string, error) {
+	settings, err := load(path)
+	if err != nil {
+		return "", err
+	}
+	hooks, _ := settings["hooks"].(map[string]any)
+	if hooks == nil {
+		hooks = map[string]any{}
+	}
+	edit(hooks)
+	if len(hooks) == 0 {
+		delete(settings, "hooks")
+	} else {
+		settings["hooks"] = hooks
+	}
+
+	backup := ""
+	if orig, err := os.ReadFile(path); err == nil {
+		backup = fmt.Sprintf("%s.ember-backup-%s", path, time.Now().Format("20060102-150405"))
+		if err := os.WriteFile(backup, orig, 0o600); err != nil {
+			return "", fmt.Errorf("writing backup: %w", err)
+		}
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(settings); err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return "", err
+	}
+	tmp := path + ".ember-tmp"
+	if err := os.WriteFile(tmp, buf.Bytes(), 0o600); err != nil {
+		return "", err
+	}
+	return backup, os.Rename(tmp, path)
+}
+
+func load(path string) (map[string]any, error) {
+	raw, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return map[string]any{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return map[string]any{}, nil
+	}
+	var settings map[string]any
+	if err := json.Unmarshal(raw, &settings); err != nil {
+		return nil, fmt.Errorf("%s is not valid JSON, so ember left it alone: %w", path, err)
+	}
+	return settings, nil
+}
+
+// removeOurs drops ember's hook commands, and any matcher groups left empty.
+func removeOurs(hooks map[string]any) {
+	for ev, v := range hooks {
+		groups, ok := v.([]any)
+		if !ok {
+			continue
+		}
+		var keep []any
+		for _, g := range groups {
+			gm, ok := g.(map[string]any)
+			if !ok {
+				keep = append(keep, g)
+				continue
+			}
+			inner, _ := gm["hooks"].([]any)
+			var rest []any
+			for _, h := range inner {
+				if !isOurs(h) {
+					rest = append(rest, h)
+				}
+			}
+			if len(rest) == 0 && len(inner) > 0 {
+				continue
+			}
+			gm["hooks"] = rest
+			keep = append(keep, gm)
+		}
+		if len(keep) == 0 {
+			delete(hooks, ev)
+		} else {
+			hooks[ev] = keep
+		}
+	}
+}
+
+func hasOurs(v any) bool {
+	groups, _ := v.([]any)
+	for _, g := range groups {
+		gm, _ := g.(map[string]any)
+		inner, _ := gm["hooks"].([]any)
+		for _, h := range inner {
+			if isOurs(h) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isOurs(h any) bool {
+	hm, _ := h.(map[string]any)
+	cmd, _ := hm["command"].(string)
+	return strings.HasSuffix(cmd, marker)
+}
+
+func shellQuote(s string) string {
+	if s != "" && !strings.ContainsAny(s, " '\"\\$`!*?[]{}()<>|&;#~") {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
