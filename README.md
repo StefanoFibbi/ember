@@ -278,6 +278,8 @@ The header shows how many sessions need you, whether the warmer and live status 
 | `·` idle | Finished and seen, or older than a day |
 | `-` ended | The Claude Code process exited (needs live status) |
 
+A 🔥 after the state marks a session ember is keeping warm right now: warming is on for it, the warmer is running, and the session isn't working.
+
 ### Columns
 
 | Column | Meaning |

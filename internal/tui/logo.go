@@ -18,7 +18,7 @@ import (
 const (
 	logoPxH = headerRows * 2 // pixel rows
 	flameW  = 7
-	flameH  = 6 // pixel rows, the same as the word
+	flameH  = 7 // pixel rows: one above the word to one below it
 	logoGap = 2 // pixels between flame and word
 )
 
@@ -69,8 +69,10 @@ var blockFont = [3]string{
 }
 
 // wordTop is the pixel row the word starts on, so its three cells line up
-// with the status lines beside it. The flame sits on the same baseline and
-// rises one pixel above the letters.
+// with the status lines beside it. The flame rises one pixel above the
+// letters and reaches one pixel below them, so it ends at the bottom of a
+// cell: a flame ending in the top half of a cell shows a stripe of empty
+// line spacing above its last row on terminals with extra line spacing.
 const (
 	wordTop  = 2
 	flameTop = wordTop - 1
@@ -204,6 +206,20 @@ func flame(px [][]pixel, x0 int, t float64, halo bool) {
 			}
 		}
 	}
+	// A lit pixel in the top half of a cell, with a lit pixel above it and
+	// nothing below, has a stripe of empty line spacing above it on
+	// terminals with extra line spacing. Fill the pixel below so the cell
+	// gets a background colour that covers that stripe.
+	for y := flameTop; y < flameTop+flameH; y++ {
+		if y%2 != 0 || y == 0 || y+1 >= len(px) {
+			continue
+		}
+		for x := x0; x < x0+flameW; x++ {
+			if px[y][x].set && px[y-1][x].set && !px[y+1][x].set {
+				px[y+1][x] = px[y][x]
+			}
+		}
+	}
 }
 
 // word draws "ember" at column x0, hot at the top and deep red at the base,
@@ -248,7 +264,10 @@ func cell(top, bottom pixel) string {
 	case !top.set && bottom.set:
 		return styleFor(bottom.c.String(), "").Render("▄")
 	}
-	return styleFor(top.c.String(), bottom.c.String()).Render("▀")
+	// The background fills the line spacing at the top of the cell, so it
+	// carries the top pixel: then the spacing reads as part of that pixel
+	// rather than a stripe of the bottom pixel's colour above it.
+	return styleFor(bottom.c.String(), top.c.String()).Render("▄")
 }
 
 func styleFor(fg, bg string) lipgloss.Style {
