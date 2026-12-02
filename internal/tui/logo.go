@@ -11,9 +11,10 @@ import (
 
 // The logo is pixel art drawn with half blocks: each terminal cell holds
 // two square pixels, the top one in the foreground colour of "▀" and the
-// bottom one in its background colour. A flame burns on the left, built
-// from nested tongues of fire that sway and flicker, and the word "ember"
-// in block letters glows like hot metal with a heat shimmer passing over it.
+// bottom one in its background colour. A flame burns on the left, drawn
+// by hand in a few frames whose tip sways and whose heat flickers, and the
+// word "ember" in block letters glows like hot metal with a heat shimmer
+// passing over it.
 
 const (
 	logoPxH = headerRows * 2 // pixel rows
@@ -99,124 +100,86 @@ type pixel struct {
 	set bool
 }
 
-// tongue is one teardrop of flame: round at the base, pointed at the tip,
-// with its tip swaying sideways and a ripple running up its length.
-type tongue struct {
-	base, tip float64 // pixel rows of the bottom and the tip (tip < base)
-	r         float64 // half-width at the widest point
-	cx        float64 // centre column at the base
-	sway      float64 // how far the tip leans
-	round     float64 // share of the height that is the round base
-	heat      float64
-	ripple    float64
-	phase     float64
+// flameFrames are the flame's frames, drawn by hand: at five pixels tall
+// a computed shape looks lumpy once the font is large. Digits are heat,
+// from 1 (deep red edge) to 5 (white-hot core); "a" is a darker edge pixel
+// that rounds off the base; "." is empty. Each frame keeps two rules: the
+// bottom row is as wide as the row above it (a lit pixel alone in the top
+// half of a cell under another shows a stripe, see fillStripes), and the
+// tip sways while the body stays put.
+var flameFrames = [][flameH]string{
+	{
+		"...1...",
+		"..121..",
+		".12321.",
+		".23432.",
+		".a343a.",
+	},
+	{
+		"..1....",
+		"..21...",
+		".12321.",
+		".23432.",
+		".a353a.",
+	},
+	{
+		"...1...",
+		"..121..",
+		".13321.",
+		".23542.",
+		".a343a.",
+	},
+	{
+		"....1..",
+		"...12..",
+		".12331.",
+		".23432.",
+		".a353a.",
+	},
+	{
+		"..1.1..",
+		"..121..",
+		".12321.",
+		".24532.",
+		".a343a.",
+	},
 }
 
-func (l tongue) covers(x, y, t float64) bool {
-	u := (l.base - y) / (l.base - l.tip)
-	if u < 0 || u > 1 {
-		return false
-	}
-	var w float64
-	if u < l.round {
-		d := (l.round - u) / l.round
-		w = math.Sqrt(math.Max(0, 1-d*d))
-	} else {
-		w = math.Pow((1-u)/(1-l.round), 1.35)
-	}
-	cx := l.cx + l.sway*u*u + l.ripple*u*math.Sin(u*4-t*7+l.phase)
-	return math.Abs(x-cx) < l.r*w
-}
+// flameOrder is the order the frames play in, one step every flameStep
+// seconds: mostly the upright frame, with the tip leaning either way. The
+// still logo (stillT) lands on an upright one.
+var flameOrder = []int{0, 1, 0, 2, 3, 0, 4, 0, 2, 1, 3, 4}
 
-// coverage is the share of pixel (x, y) a tongue covers, sampled 4x4.
-// Tongues are laid out on an 8-row grid; k scales that to the flame's
-// height.
-func (l tongue) coverage(x, y int, k, t float64) float64 {
-	const n = 4
-	hit := 0
-	for sy := 0; sy < n; sy++ {
-		for sx := 0; sx < n; sx++ {
-			if l.covers(float64(x)+(float64(sx)+0.5)/n, (float64(y)+(float64(sy)+0.5)/n)/k, t) {
-				hit++
-			}
-		}
-	}
-	return float64(hit) / (n * n)
-}
-
-// flameColour maps heat (how many layers cover a pixel, 0 to 3) to a
-// colour. The bands are kept distinct, as in pixel art, with a short blend
-// between them so the edges of each layer stay soft as it moves.
-func flameColour(h float64) rgb {
-	bands := []struct {
-		at float64
-		c  rgb
-	}{{0.5, fireStops[0]}, {1.0, fireStops[1]}, {1.5, fireStops[2]}, {2.1, fireStops[3]}, {2.6, fireStops[4]}, {2.9, fireStops[5]}}
-	for i := len(bands) - 1; i > 0; i-- {
-		if h >= bands[i].at {
-			return bands[i].c
-		}
-		if h >= bands[i].at-0.15 {
-			return mix(bands[i-1].c, bands[i].c, (h-bands[i].at+0.15)/0.15*0.5)
-		}
-	}
-	return bands[0].c
-}
+const flameStep = 0.18
 
 // flame draws the flame at time t (seconds) into px, at column x0, level
-// with the word. Three
-// nested tongues (red, orange, yellow) make the body, so it is hottest low
-// in the middle; two small tongues lick up from its shoulders.
-// On dark terminals (halo) its faint edge glows.
+// with the word. The tip sways between frames and the heat flickers. On
+// dark terminals (halo) the base's edge pixels fade towards the dark.
 func flame(px [][]pixel, x0 int, t float64, halo bool) {
-	const w = float64(flameW)
-	c := w / 2
-	lean := 0.8*math.Sin(t*2.1) + 0.45*math.Sin(t*4.7+1)
-	jump := 0.35*math.Sin(t*6.3) + 0.25*math.Sin(t*10.7)
-	body := []tongue{
-		{base: 7.9, tip: -0.4 + jump, r: w * 0.40, cx: c, sway: lean * 1.5, round: 0.42, heat: 1, ripple: 0.6},
-		{base: 7.9, tip: 2 + jump*0.6, r: w * 0.29, cx: c, sway: lean * 0.9, round: 0.35, heat: 1, ripple: 0.4},
-		{base: 7.7, tip: 4.1 + jump*0.3, r: w * 0.17, cx: c, sway: lean * 0.4, round: 0.45, heat: 1, ripple: 0.2},
+	i := int(math.Floor(t/flameStep)) % len(flameOrder)
+	if i < 0 {
+		i += len(flameOrder)
 	}
-	// A tongue on each shoulder, the left one taller, rising and falling
-	// out of step with each other.
-	licks := []tongue{
-		{base: 5.8, tip: 1.2 + 0.7*math.Sin(t*3.1), r: w * 0.16, cx: c - w*0.17, sway: -0.6 - 0.3*math.Sin(t*2.3), round: 0.3, heat: 1, ripple: 0.25},
-		{base: 5.8, tip: 2.3 + 0.6*math.Sin(t*3.7+2), r: w * 0.15, cx: c + w*0.17, sway: 0.5 + 0.3*math.Sin(t*2.9), round: 0.3, heat: 0.95, ripple: 0.25, phase: 2},
+	f := flameFrames[flameOrder[i]]
+	edge := fireStops[0]
+	if halo {
+		edge = mix(fireStops[0], emberHalo, 0.5)
 	}
-	const k = flameH / 8.0
-	for y := 0; y < flameH; y++ {
-		for x := 0; x < flameW; x++ {
-			h := 0.0
-			for _, l := range body {
-				h += l.coverage(x, y, k, t) * l.heat
-			}
-			for _, l := range licks {
-				h = math.Max(h, l.coverage(x, y, k, t)*l.heat)
-			}
-			// The bottom row holds only the middle three columns, for a
-			// round base.
-			if y == flameH-1 && math.Abs(float64(x)+0.5-c) > 1.5 {
+	for y, row := range f {
+		for x, ch := range row {
+			var c rgb
+			switch {
+			case ch == 'a':
+				c = edge
+			case ch >= '1' && ch <= '5':
+				h := float64(ch-'1') / 4
+				// Each pixel brightens and dims at its own pace.
+				h += 0.06 * math.Sin(t*5.3+float64(x)*1.7+float64(y)*2.3)
+				c = gradient(fireStops, h)
+			default:
 				continue
 			}
-			switch {
-			case h >= 0.5:
-				px[flameTop+y][x0+x] = pixel{c: flameColour(h), set: true}
-			case halo && h >= 0.3 && y < flameH-2:
-				px[flameTop+y][x0+x] = pixel{c: emberHalo, set: true}
-			}
-		}
-	}
-	// Under the row above the base, the cells the base leaves out hold a
-	// pixel alone in their top half, which would leave a stripe (see
-	// fillStripes). On dark terminals the halo fills them, which keeps the
-	// base looking round; elsewhere fillStripes squares them off.
-	if halo {
-		above, base := px[flameTop+flameH-2], px[flameTop+flameH-1]
-		for x := x0; x < x0+flameW; x++ {
-			if above[x].set && !base[x].set {
-				base[x] = pixel{c: emberHalo, set: true}
-			}
+			px[flameTop+y][x0+x] = pixel{c: c, set: true}
 		}
 	}
 }
