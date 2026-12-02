@@ -7,6 +7,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/StefanoFibbi/ember/internal/monitor"
+	"github.com/StefanoFibbi/ember/internal/warm"
 )
 
 // The header sits at the top of every screen: the animated logo, then a
@@ -25,23 +26,41 @@ var (
 )
 
 // logo renders the logo for the current frame, or nil when it's hidden.
+// withWord false leaves the word out, to save room.
 func (m Model) logo(withWord bool) []string {
-	if m.cfg.HideLogo {
-		return nil
-	}
+	showFlame := m.cfg.LogoFlame != warm.LogoHidden
+	showWord := withWord && m.cfg.LogoText != warm.LogoHidden
 	if plainLogo() {
+		if !showWord {
+			return nil
+		}
 		lines := make([]string, headerRows)
 		lines[1] = heading.Render(" ember")
 		return lines
 	}
-	return logoLines(m.logoTime(), withWord, darkBackground())
+	return logoLines(partTime(m.cfg.LogoFlame, m.animT), partTime(m.cfg.LogoText, m.animT), showFlame, showWord, darkBackground())
 }
 
-// logoTime is the time the logo and the rule are drawn at: a fixed,
-// good-looking frame when the animation is off.
+// stillT is the fixed, good-looking frame a still logo is drawn at.
+const stillT = 1.3
+
+func partTime(mode string, t float64) float64 {
+	if mode == warm.LogoAnimated {
+		return t
+	}
+	return stillT
+}
+
+// animated reports whether any visible part of the logo moves. The rule
+// under the header moves with it.
+func (m Model) animated() bool {
+	return !plainLogo() && (m.cfg.LogoFlame == warm.LogoAnimated || m.cfg.LogoText == warm.LogoAnimated)
+}
+
+// logoTime is the time the rule under the header is drawn at.
 func (m Model) logoTime() float64 {
-	if m.cfg.StillLogo || m.cfg.HideLogo {
-		return 1.3
+	if !m.animated() {
+		return stillT
 	}
 	return m.animT
 }

@@ -269,19 +269,30 @@ func styleFor(fg, bg string) lipgloss.Style {
 	return s
 }
 
-// logoLines renders the logo at time t. withWord false draws the flame only.
-func logoLines(t float64, withWord, halo bool) []string {
-	w := flameW + 2
+// logoLines renders the logo: the flame drawn at time flameT and the word
+// at wordT. A part that's off is left out; with both off it returns nil.
+func logoLines(flameT, wordT float64, withFlame, withWord, halo bool) []string {
+	if !withFlame && !withWord {
+		return nil
+	}
+	// One pixel of margin each side, for the flame's halo.
+	w, wordX := 1, 1
+	if withFlame {
+		w = flameW + 2
+		wordX = 1 + flameW + logoGap
+	}
 	if withWord {
-		w += logoGap + len(wordMask[0])
+		w = wordX + len(wordMask[0]) + 1
 	}
 	px := make([][]pixel, logoPxH)
 	for y := range px {
 		px[y] = make([]pixel, w)
 	}
-	flame(px, 1, t, halo)
+	if withFlame {
+		flame(px, 1, flameT, halo)
+	}
 	if withWord {
-		word(px, 1+flameW+logoGap, t)
+		word(px, wordX, wordT)
 	}
 	lines := make([]string, headerRows)
 	for r := 0; r < headerRows; r++ {

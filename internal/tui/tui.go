@@ -138,7 +138,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.updateNote = string(msg)
 		}
 	case frameMsg:
-		if m.cfg.StillLogo || m.cfg.HideLogo || plainLogo() {
+		if !m.animated() {
 			// Check again later, in case the animation is turned back on.
 			return m, tea.Tick(time.Second, func(t time.Time) tea.Msg { return frameMsg(t) })
 		}
