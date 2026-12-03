@@ -27,6 +27,7 @@ const (
 	agentView
 	settingsView
 	helpView
+	convView // a session's whole conversation
 )
 
 // Model is the bubbletea model.
@@ -67,6 +68,7 @@ type Model struct {
 	open        string // session id shown in detail views
 	agentIdx    int
 	vp          viewport.Model
+	conv        *conv // the conversation page, once opened
 	width       int
 	height      int
 	lastScan    time.Time
@@ -147,6 +149,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = msg.Width, msg.Height
 		m.vp.Width, m.vp.Height = msg.Width, max(3, msg.Height-headerHeight-1)
 		m.refreshDetail(false)
+		if m.view == convView {
+			return m, m.loadConversation(false)
+		}
+	case convMsg:
+		m.gotConversation(msg)
 	case tickMsg:
 		return m, tea.Batch(m.scan(), tick())
 	case updateMsg:
@@ -169,6 +176,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.cfg, _ = warm.LoadConfig()
 		m.filter(time.Now())
 		m.refreshDetail(false)
+		if m.view == convView {
+			return m, m.loadConversation(false)
+		}
 	case tea.KeyMsg:
 		return m.key(msg)
 	case tea.MouseMsg:
@@ -282,6 +292,12 @@ func (m Model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 			} else {
 				m.flash = ""
 			}
+		case "c":
+			if s := m.current(); s != nil {
+				m.open = s.ID
+				_ = monitor.MarkSeen(s.ID)
+				return m, m.openConversation(s.Conv.Path, s.Title)
+			}
 		case "enter", "right", "l":
 			if s := m.current(); s != nil {
 				m.open, m.view, m.agentIdx = s.ID, sessionView, 0
@@ -304,11 +320,35 @@ func (m Model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.agentIdx++
 				m.refreshDetail(false)
 			}
+		case "c":
+			if s := m.session(); s != nil {
+				return m, m.openConversation(s.Conv.Path, s.Title)
+			}
 		case "enter", "right", "l":
 			if s := m.session(); s != nil && len(s.Subagents) > 0 {
 				m.view = agentView
 				m.refreshDetail(true)
 			}
+		default:
+			var cmd tea.Cmd
+			m.vp, cmd = m.vp.Update(k)
+			return m, cmd
+		}
+	case convView:
+		switch k.String() {
+		case "esc", "left", "h", "backspace":
+			m.view = m.conv.from
+			if m.view == listView {
+				return m, m.scan()
+			}
+			m.refreshDetail(true)
+		case "t":
+			m.conv.tools = !m.conv.tools
+			return m, m.loadConversation(true)
+		case "home", "g":
+			m.vp.GotoTop()
+		case "end", "G":
+			m.vp.GotoBottom()
 		default:
 			var cmd tea.Cmd
 			m.vp, cmd = m.vp.Update(k)
@@ -479,7 +519,7 @@ func hideLabel(d time.Duration) string {
 }
 
 func (m *Model) refreshDetail(top bool) {
-	if m.view == listView || m.view == settingsView || m.view == helpView {
+	if m.view == listView || m.view == settingsView || m.view == helpView || m.view == convView {
 		return
 	}
 	s := m.session()
@@ -542,7 +582,7 @@ func (m Model) View() string {
 		return head + m.fit(m.settingsView(), "")
 	case helpView:
 		return head + m.fit(m.vp.View(), "")
-	case sessionView, agentView:
+	case sessionView, agentView, convView:
 		foot := ""
 		if m.picking != "" {
 			foot = m.pickerLine()
