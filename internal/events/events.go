@@ -51,16 +51,23 @@ func LogPath() string { return filepath.Join(Dir(), "events.jsonl") }
 // Record reads one hook payload from r and appends it to the log.
 // It never fails loudly: a broken hook must not disturb Claude Code.
 func Record(r io.Reader) error {
+	_, err := RecordEvent(r)
+	return err
+}
+
+// RecordEvent is Record, also returning the event it logged (zero when it
+// logged nothing).
+func RecordEvent(r io.Reader) (Event, error) {
 	if os.Getenv(SkipEnv) != "" {
-		return nil
+		return Event{}, nil
 	}
 	raw, err := io.ReadAll(io.LimitReader(r, 1<<20))
 	if err != nil {
-		return err
+		return Event{}, err
 	}
 	var ev Event
 	if err := json.Unmarshal(raw, &ev); err != nil {
-		return err
+		return Event{}, err
 	}
 	// Claude Code names the notification kind in different fields across
 	// versions; keep whichever is present.
@@ -72,15 +79,15 @@ func Record(r io.Reader) error {
 		ev.NotificationType = extra.Type
 	}
 	if ev.SessionID == "" {
-		return nil
+		return Event{}, nil
 	}
 	ev.At = time.Now().UTC()
 	line, err := json.Marshal(ev)
 	if err != nil {
-		return err
+		return Event{}, err
 	}
 	if err := os.MkdirAll(Dir(), 0o700); err != nil {
-		return err
+		return Event{}, err
 	}
 	// Keep the log small: rotate once it passes maxLogSize.
 	if fi, err := os.Stat(LogPath()); err == nil && fi.Size() > maxLogSize {
@@ -88,11 +95,11 @@ func Record(r io.Reader) error {
 	}
 	f, err := os.OpenFile(LogPath(), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
-		return err
+		return Event{}, err
 	}
 	defer f.Close()
 	_, err = f.Write(append(line, '\n'))
-	return err
+	return ev, err
 }
 
 // Latest returns the most recent event per session from the log, ignoring

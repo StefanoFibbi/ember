@@ -61,17 +61,17 @@ func (m Model) hints() []hint {
 	case helpView:
 		return []hint{{"↑/↓", "scroll"}, {"esc", "back"}}
 	case sessionView:
-		return []hint{{"↑/↓", "sub-agent"}, {"enter", "open"}, {"c", "conversation"}, {"w", "warm on/off"}, {"pgup/pgdn", "scroll"}, {"esc", "back"}, {"s", "settings"}, {"?", "help"}, m.quitHint()}
+		return []hint{{"↑/↓", "sub-agent"}, {"enter", "open"}, {"c", "conversation"}, {"o", "open tab"}, {"w", "warm on/off"}, {"pgup/pgdn", "scroll"}, {"esc", "back"}, {"s", "settings"}, {"?", "help"}, m.quitHint()}
 	case convView:
 		tools := "show tool output"
 		if m.conv != nil && m.conv.tools {
 			tools = "hide tool output"
 		}
-		return []hint{{"↑/↓ pgup/pgdn", "scroll"}, {"g/G", "top/end"}, {"t", tools}, {"w", "warm on/off"}, {"esc", "back"}, {"?", "help"}, m.quitHint()}
+		return []hint{{"↑/↓ pgup/pgdn", "scroll"}, {"g/G", "top/end"}, {"t", tools}, {"o", "open tab"}, {"w", "warm on/off"}, {"esc", "back"}, {"?", "help"}, m.quitHint()}
 	case agentView:
 		return []hint{{"pgup/pgdn", "scroll"}, {"esc", "back"}, {"?", "help"}, m.quitHint()}
 	}
-	list := []hint{{"↑/↓", "move"}, {"enter", "details"}, {"c", "conversation"}, {"w", "keep warm on/off"}, {"s", "settings"}, {"r", "refresh"}}
+	list := []hint{{"↑/↓", "move"}, {"enter", "details"}, {"c", "conversation"}, {"o", "open tab"}, {"w", "keep warm on/off"}, {"s", "settings"}, {"r", "refresh"}}
 	switch {
 	case m.showOld:
 		list = append(list, hint{"a", "hide old"})
@@ -95,6 +95,7 @@ func (m Model) helpText() string {
 	row("↑/↓ j/k", "move between sessions")
 	row("enter", "open a session: its prompt, Claude's last message, cache and sub-agents")
 	row("c", "read the session's whole conversation (reasoning folded, tool calls on one line)")
+	row("o", "switch to the terminal tab the session runs in (background sessions open right here)")
 	row("w", "keep the session's cache warm (pick for how long), or stop")
 	row("s", "settings: live status, background warmer, warming defaults")
 	row("r", "refresh now (ember also refreshes every second)")

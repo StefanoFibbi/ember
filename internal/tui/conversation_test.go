@@ -91,7 +91,9 @@ func TestConversationShot(t *testing.T) {
 		t.Skip("EMBER_SHOT not set")
 	}
 	m := conversationModel(t)
-	m = run(m, key("c"))
+	if os.Getenv("EMBER_SHOT_LIST") == "" {
+		m = run(m, key("c"))
+	}
 	if os.Getenv("EMBER_SHOT_TOOLS") != "" {
 		m = run(m, key("t"))
 	}

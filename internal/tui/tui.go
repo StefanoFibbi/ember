@@ -12,7 +12,9 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
+	"github.com/StefanoFibbi/ember/internal/events"
 	"github.com/StefanoFibbi/ember/internal/monitor"
+	"github.com/StefanoFibbi/ember/internal/term"
 	"github.com/StefanoFibbi/ember/internal/transcript"
 	"github.com/StefanoFibbi/ember/internal/warm"
 )
@@ -154,6 +156,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case convMsg:
 		m.gotConversation(msg)
+	case jumpMsg:
+		m.flash = msg.text
+		return m, m.scan()
 	case tickMsg:
 		return m, tea.Batch(m.scan(), tick())
 	case updateMsg:
@@ -244,6 +249,11 @@ func (m Model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "s":
 		m.openSettings(false)
 		return m, nil
+	case "o":
+		if m.view == listView {
+			return m, m.jump(m.current())
+		}
+		return m, m.jump(m.session())
 	case "w":
 		var s *monitor.Session
 		if m.view == listView {
@@ -712,6 +722,9 @@ func (m Model) sessionDetail(s *monitor.Session) string {
 	kv("Active", monitor.Ago(now, s.LastActive())+" ago")
 	kv("Cache", m.cacheLong(s, now))
 	kv("Kept warm", m.warmLong(s, now))
+	if in, ok := term.Load(events.Dir(), s.ID); ok && in.Where() != "" {
+		kv("Runs in", in.Where())
+	}
 	kv("Resume", "cd "+shellPath(s.Project)+" && claude --resume "+s.ID)
 
 	if c.LastPrompt != "" {
