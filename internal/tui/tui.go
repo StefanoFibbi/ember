@@ -12,6 +12,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
+	"github.com/StefanoFibbi/ember/internal/ask"
 	"github.com/StefanoFibbi/ember/internal/events"
 	"github.com/StefanoFibbi/ember/internal/monitor"
 	"github.com/StefanoFibbi/ember/internal/term"
@@ -29,7 +30,8 @@ const (
 	agentView
 	settingsView
 	helpView
-	convView // a session's whole conversation
+	convView  // a session's whole conversation
+	replyView // answering what a session waits for
 )
 
 // Model is the bubbletea model.
@@ -70,7 +72,9 @@ type Model struct {
 	open        string // session id shown in detail views
 	agentIdx    int
 	vp          viewport.Model
-	conv        *conv // the conversation page, once opened
+	conv        *conv                    // the conversation page, once opened
+	reply       *reply                   // the reply page, while open
+	asks        map[string][]ask.Request // prompts ember can answer, by session
 	width       int
 	height      int
 	lastScan    time.Time
@@ -91,6 +95,7 @@ func (m Model) Setup() Model {
 }
 
 type scanMsg struct {
+	asks     []ask.Request
 	sessions []*monitor.Session
 	warm     map[string]warm.Entry
 	warmer   bool
@@ -111,7 +116,7 @@ func (m Model) scan() tea.Cmd {
 	return func() tea.Msg {
 		s, err := m.mon.Scan()
 		w, _ := m.store.Load()
-		return scanMsg{sessions: s, warm: w, warmer: warm.Running(), err: err}
+		return scanMsg{sessions: s, warm: w, warmer: warm.Running(), err: err, asks: ask.List(events.Dir())}
 	}
 }
 
@@ -160,7 +165,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.flash = msg.text
 		return m, m.scan()
 	case tickMsg:
+		// Tells ember's hook that you can answer prompts here.
+		ask.Heartbeat(events.Dir())
 		return m, tea.Batch(m.scan(), tick())
+	case sentMsg:
+		m.flash = msg.text
+		return m, m.scan()
 	case updateMsg:
 		if !m.cfg.NoUpdateCheck {
 			m.update = UpdateInfo(msg)
@@ -179,7 +189,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.all, m.err, m.lastScan = msg.sessions, msg.err, time.Now()
 		m.warmList, m.warmer = msg.warm, msg.warmer
 		m.cfg, _ = warm.LoadConfig()
+		m.asks = map[string][]ask.Request{}
+		for _, a := range msg.asks {
+			m.asks[a.SessionID] = append(m.asks[a.SessionID], a)
+		}
 		m.filter(time.Now())
+		m.checkReply()
 		m.refreshDetail(false)
 		if m.view == convView {
 			return m, m.loadConversation(false)
@@ -225,6 +240,9 @@ func (m Model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.view == settingsView {
 		return m.settingsKey(k)
 	}
+	if m.view == replyView && m.reply != nil {
+		return m.replyKey(k)
+	}
 	if m.picking != "" {
 		return m.pickKey(k)
 	}
@@ -244,11 +262,16 @@ func (m Model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.confirmUpdate = true
 		}
 		return m, nil
-	case "r":
+	case "ctrl+r":
 		return m, m.scan()
 	case "s":
 		m.openSettings(false)
 		return m, nil
+	case "r":
+		if m.view == listView {
+			return m, m.openReply(m.current())
+		}
+		return m, m.openReply(m.session())
 	case "o":
 		if m.view == listView {
 			return m, m.jump(m.current())
@@ -529,7 +552,7 @@ func hideLabel(d time.Duration) string {
 }
 
 func (m *Model) refreshDetail(top bool) {
-	if m.view == listView || m.view == settingsView || m.view == helpView || m.view == convView {
+	if m.view == listView || m.view == settingsView || m.view == helpView || m.view == convView || m.view == replyView {
 		return
 	}
 	s := m.session()
@@ -592,9 +615,11 @@ func (m Model) View() string {
 		return head + m.fit(m.settingsView(), "")
 	case helpView:
 		return head + m.fit(m.vp.View(), "")
-	case sessionView, agentView, convView:
+	case sessionView, agentView, convView, replyView:
 		foot := ""
-		if m.picking != "" {
+		if m.view == replyView && m.replyFooter() != "" {
+			foot = m.replyFooter()
+		} else if m.picking != "" {
 			foot = m.pickerLine()
 		} else if m.flash != "" {
 			foot = heading.Render(clip(m.flash, max(10, m.width-2)))
@@ -732,6 +757,9 @@ func (m Model) sessionDetail(s *monitor.Session) string {
 	}
 	if c.LastText != "" {
 		b.WriteString("\n" + m.section("Claude's last message") + "\n" + markdown(c.LastText, m.width) + "\n")
+	}
+	if n := len(m.asks[s.ID]); n > 0 {
+		b.WriteString("\n" + stateStyle(monitor.NeedsApproval).Render(fmt.Sprintf("Claude is waiting on you: press r to answer here (%d waiting)", n)) + "\n")
 	}
 	if len(c.Pending) > 0 {
 		b.WriteString("\n" + m.section("Waiting on") + "\n")

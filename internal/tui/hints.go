@@ -61,17 +61,22 @@ func (m Model) hints() []hint {
 	case helpView:
 		return []hint{{"↑/↓", "scroll"}, {"esc", "back"}}
 	case sessionView:
-		return []hint{{"↑/↓", "sub-agent"}, {"enter", "open"}, {"c", "conversation"}, {"o", "open tab"}, {"w", "warm on/off"}, {"pgup/pgdn", "scroll"}, {"esc", "back"}, {"s", "settings"}, {"?", "help"}, m.quitHint()}
+		return []hint{{"↑/↓", "sub-agent"}, {"enter", "open"}, {"r", "reply"}, {"c", "conversation"}, {"o", "open tab"}, {"w", "warm on/off"}, {"pgup/pgdn", "scroll"}, {"esc", "back"}, {"s", "settings"}, {"?", "help"}, m.quitHint()}
+	case replyView:
+		if m.reply != nil && m.reply.typing {
+			return []hint{{"enter", "send"}, {"esc", "cancel"}}
+		}
+		return []hint{{"↑/↓", "choose"}, {"enter", "pick"}, {"1-9", "pick"}, {"o", "open tab"}, {"pgup/pgdn", "scroll"}, {"esc", "back"}}
 	case convView:
 		tools := "show tool output"
 		if m.conv != nil && m.conv.tools {
 			tools = "hide tool output"
 		}
-		return []hint{{"↑/↓ pgup/pgdn", "scroll"}, {"g/G", "top/end"}, {"t", tools}, {"o", "open tab"}, {"w", "warm on/off"}, {"esc", "back"}, {"?", "help"}, m.quitHint()}
+		return []hint{{"↑/↓ pgup/pgdn", "scroll"}, {"g/G", "top/end"}, {"t", tools}, {"r", "reply"}, {"o", "open tab"}, {"w", "warm on/off"}, {"esc", "back"}, {"?", "help"}, m.quitHint()}
 	case agentView:
 		return []hint{{"pgup/pgdn", "scroll"}, {"esc", "back"}, {"?", "help"}, m.quitHint()}
 	}
-	list := []hint{{"↑/↓", "move"}, {"enter", "details"}, {"c", "conversation"}, {"o", "open tab"}, {"w", "keep warm on/off"}, {"s", "settings"}, {"r", "refresh"}}
+	list := []hint{{"↑/↓", "move"}, {"enter", "details"}, {"r", "reply"}, {"c", "conversation"}, {"o", "open tab"}, {"w", "keep warm on/off"}, {"s", "settings"}}
 	switch {
 	case m.showOld:
 		list = append(list, hint{"a", "hide old"})
@@ -98,7 +103,8 @@ func (m Model) helpText() string {
 	row("o", "switch to the terminal tab the session runs in (background sessions open right here)")
 	row("w", "keep the session's cache warm (pick for how long), or stop")
 	row("s", "settings: live status, background warmer, warming defaults")
-	row("r", "refresh now (ember also refreshes every second)")
+	row("r", "reply: answer what the session asks (approval, question, plan), or send it your next prompt")
+	row("ctrl+r", "refresh now (ember also refreshes every second)")
 	row("a", "show or hide sessions idle for longer than the limit in settings (default 3 days)")
 	row("u", "update ember, when the list says a newer version is out (ember restarts)")
 	row("?", "this help")
@@ -109,6 +115,12 @@ func (m Model) helpText() string {
 	row("pgup/pgdn", "scroll (the mouse wheel works too)")
 	row("c", "read the session's whole conversation")
 	row("esc", "go back")
+
+	b.WriteString("\n" + m.section("Keys: reply") + "\n")
+	row("↑/↓ 1-9", "choose an answer; enter sends it to Claude")
+	row("", "Claude's own prompt stays in the terminal too: whichever you answer first wins")
+	row("", "a prompt for an idle session is typed into its tab (Terminal, iTerm2, Ghostty, tmux, WezTerm, kitty)")
+	row("esc", "go back without answering")
 
 	b.WriteString("\n" + m.section("Keys: conversation") + "\n")
 	row("↑/↓ pgup/pgdn", "scroll; new messages scroll in while you're at the end")

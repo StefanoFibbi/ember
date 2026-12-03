@@ -21,6 +21,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/StefanoFibbi/ember/internal/ask"
 	"github.com/StefanoFibbi/ember/internal/events"
 	"github.com/StefanoFibbi/ember/internal/hooks"
 	"github.com/StefanoFibbi/ember/internal/monitor"
@@ -131,6 +132,11 @@ func main() {
 	case "update", "upgrade", "check-update":
 		err = runUpdate(args)
 	case "hook":
+		if len(args) > 0 && args[0] == "--ember-ask" {
+			// Waits for your answer in ember's UI; prints nothing otherwise.
+			ask.Wait(events.Dir(), os.Stdin, os.Stdout)
+			return
+		}
 		// Called by Claude Code. Never fail: a hook error must not disturb a session.
 		ev, _ := events.RecordEvent(os.Stdin)
 		recordTerminal(ev)

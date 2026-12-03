@@ -32,6 +32,9 @@ ember watches all your sessions in one terminal and, for the sessions you pick, 
 
 - **One list of every session** across all your projects, sorted by what needs you: approvals, questions, finished turns, failures.
 - **Live status** through Claude Code hooks, so an approval or a finished turn shows up the moment it happens.
+- **Answer Claude without leaving ember**: approve or deny a tool call, answer Claude's questions, accept a plan or send it back with feedback, and send your next prompt. Claude Code still shows its own prompt in the terminal, and whichever you answer first wins.
+- **Jump to the session's tab**: ember selects the tab and brings its window forward in Terminal, iTerm2, Ghostty (1.3+), tmux, WezTerm and kitty. Background sessions (`claude --bg`) open right inside ember.
+- **The whole conversation**: every prompt and reply, tool calls on one line each (press `t` for their input and output), reasoning folded away.
 - **Session details**: your last prompt, Claude's last message rendered as Markdown (tables included), cache state, and the exact command to resume it.
 - **Sub-agents**: see what each one was asked and what it found.
 - **Cache warming per session**, for a time limit you choose (1h to 24h), with safety stops: a ping that misses the cache, an expired cache or closing ember all stop warming.
@@ -257,11 +260,14 @@ The header shows how many sessions need you, whether the warmer and live status 
 | --- | --- | --- | --- |
 | ↑/↓ or j/k | move | pick a sub-agent | |
 | Enter | open the session | open the sub-agent | |
+| `r` | reply | reply | |
+| `c` | read the conversation | read the conversation | |
+| `o` | switch to its tab | switch to its tab | |
 | `w` | keep warm on/off | keep warm on/off | |
 | PgUp/PgDn | | scroll | scroll |
 | Esc | | back | back |
 | `s` / `?` | settings / help | settings / help | help (`?`) |
-| `r` | refresh | | |
+| `ctrl+r` | refresh | | |
 | `a` | show or hide old sessions | | |
 | `u` | update ember, when a newer version is out | | |
 | `q` | quit | quit | quit |
@@ -513,10 +519,25 @@ Your terminal's font or line spacing may draw block characters with gaps. Set *L
 **Is a warmer running?**
 `ember service status` shows whether one runs and how many sessions it keeps warm.
 
+### Replying from ember
+
+Press `r` on a session to answer what it waits for:
+
+- **A tool approval**: Yes, Yes and don't ask again (the same rule Claude Code would save), or No, optionally telling Claude what to do instead.
+- **Claude's questions**: pick an option with ↑/↓ or its number, tick several on a multi-select question, or type your own answer.
+- **A plan**: accept it with edits auto-accepted or approved one by one, or keep planning with your feedback.
+- **Your next prompt**, when Claude has finished: ember types it into the session's tab and presses Return. In a terminal ember can't type into, it sends the prompt to the session's inbox instead (Claude Code 2.1.224 or later), where Claude reads it as a message from another session.
+
+ember can answer prompts that appear while it is open: its hook only waits while ember's window is open, and stops waiting as soon as you answer in the terminal. Press `o` to switch to the session's tab instead.
+
+On macOS, the first time ember switches tabs or types into Terminal, iTerm2 or Ghostty, macOS may ask whether your terminal can control that app. Allow it, or switching and typing won't work.
+
 ## How it works
 
 - **Transcripts** in `~/.claude/projects/<project>/<session>.jsonl` give each session's title, last messages, tool calls, sub-agents (`<session>/subagents/agent-*.jsonl`) and the cache usage of every request.
 - **Hooks** append Claude Code events to `~/.ember/events.jsonl`. They tell ember when a session waits for a permission, asks a question, finishes, fails or exits, which a transcript alone can't show. ember's own pings set `EMBER_INTERNAL=1`, so the hooks ignore them.
+- **Answering** uses a second `PermissionRequest` hook (`ember hook --ember-ask`) that is not async. While ember's window is open it writes the request to `~/.ember/asks/` and waits for your answer there, which it passes back to Claude Code as the hook's decision. It gives up at once when ember is closed, and as soon as the prompt is answered in the terminal.
+- **Tabs**: when a session starts, the hook notes its terminal (tty, tmux, WezTerm or kitty pane, background-session id) in `~/.ember/terms/`.
 - **Cache timers** run from when the last request was sent, with the TTL Claude Code requested.
 - **The warmer** sleeps until the next ping is due rather than polling, and only one warmer runs at a time.
 

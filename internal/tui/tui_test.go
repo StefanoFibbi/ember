@@ -160,7 +160,7 @@ func TestHeaderKeepsHelpAndQuit(t *testing.T) {
 	m := New(nil, Actions{})
 	m.width, m.height = 200, 20
 	wide := m.header()
-	for _, want := range []string{"Sessions", "Warmer", "<w>", "refresh", "<?>", "quit"} {
+	for _, want := range []string{"Sessions", "Warmer", "<w>", "reply", "<?>", "quit"} {
 		if !strings.Contains(wide, want) {
 			t.Errorf("wide header lacks %q", want)
 		}

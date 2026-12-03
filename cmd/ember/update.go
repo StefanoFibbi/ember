@@ -197,11 +197,17 @@ func repairBackground() []string {
 	}
 	var did []string
 	settings := hooks.SettingsPath()
-	if hooks.Installed(settings) {
+	switch {
+	case hooks.Installed(settings):
 		if old := hooks.InstalledBinary(settings); stale(old) {
 			if _, err := hooks.Install(settings, cur); err == nil {
 				did = append(did, fmt.Sprintf("Live status hooks now run %s (they ran %s).", cur, old))
 			}
+		}
+	case hooks.Present(settings):
+		// Hooks from an older ember: add the ones this version brings.
+		if _, err := hooks.Install(settings, cur); err == nil {
+			did = append(did, "Updated ember's hooks: you can now answer Claude's prompts from ember (press r on a session that needs you).")
 		}
 	}
 	if service.Supported() && service.Installed() {

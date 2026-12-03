@@ -86,13 +86,6 @@ func focusNative(in Info) error {
 	return fmt.Errorf("%w: opened %s, but it can't be told which tab", ErrUnsupported, nameOr(in, "the app"))
 }
 
-func nameOr(in Info, def string) string {
-	if n := AppName(in); n != "" {
-		return n
-	}
-	return def
-}
-
 // activateApp brings the session's terminal app to the front.
 func activateApp(in Info) error {
 	if in.Bundle != "" {
@@ -120,4 +113,78 @@ func osa(script string, args ...string) error {
 		return fmt.Errorf("several")
 	}
 	return nil
+}
+
+const terminalTypeScript = `on run argv
+	set target to item 1 of argv
+	set txt to item 2 of argv
+	tell application "Terminal"
+		repeat with w in windows
+			repeat with t in tabs of w
+				if tty of t is target then
+					do script txt in t
+					return "ok"
+				end if
+			end repeat
+		end repeat
+	end tell
+	return "missing"
+end run`
+
+const itermTypeScript = `on run argv
+	set target to item 1 of argv
+	set wantID to item 2 of argv
+	set txt to item 3 of argv
+	tell application "iTerm2"
+		repeat with w in windows
+			repeat with t in tabs of w
+				repeat with s in sessions of t
+					if (wantID is not "" and unique id of s is wantID) or (target is not "" and tty of s is target) then
+						tell s to write text txt newline no
+						delay 0.15
+						tell s to write text (ASCII character 13) newline no
+						return "ok"
+					end if
+				end repeat
+			end repeat
+		end repeat
+	end tell
+	return "missing"
+end run`
+
+const ghosttyTypeScript = `on run argv
+	set target to item 1 of argv
+	set txt to item 2 of argv
+	tell application "Ghostty"
+		set matches to every terminal whose working directory is target
+		if (count of matches) is 0 then return "missing"
+		if (count of matches) > 1 then return "several"
+		set t to item 1 of matches
+		input text txt to t
+		delay 0.15
+		send key "enter" to t
+	end tell
+	return "ok"
+end run`
+
+func typeNative(in Info, text string) error {
+	switch in.Program {
+	case "Apple_Terminal":
+		if in.TTY == "" {
+			return ErrUnsupported
+		}
+		return osa(terminalTypeScript, in.TTY, text)
+	case "iTerm.app":
+		return osa(itermTypeScript, in.TTY, in.ItermID, text)
+	case "ghostty":
+		if in.Cwd == "" {
+			return ErrUnsupported
+		}
+		err := osa(ghosttyTypeScript, in.Cwd, text)
+		if err != nil && strings.Contains(err.Error(), "several") {
+			return fmt.Errorf("several Ghostty tabs are open in %s, so ember can't tell which one to type into", in.Cwd)
+		}
+		return err
+	}
+	return ErrUnsupported
 }

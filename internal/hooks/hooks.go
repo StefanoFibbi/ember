@@ -28,6 +28,14 @@ var Events = []string{
 // marker identifies ember's own hook commands.
 const marker = " hook --ember"
 
+// askMarker identifies ember's waiting PermissionRequest hook, which lets
+// you answer Claude's prompts from ember (see package ask).
+const askMarker = " hook --ember-ask"
+
+// AskTimeout is the waiting hook's timeout in seconds. The hook itself
+// gives up well before it.
+var AskTimeout = 12*60*60 + 600
+
 // SettingsPath is Claude Code's user settings file.
 func SettingsPath() string {
 	if d := os.Getenv("CLAUDE_CONFIG_DIR"); d != "" {
@@ -47,6 +55,20 @@ var execForm = runtime.GOOS == "windows"
 
 // hookArgs are the arguments ember's hooks run it with.
 var hookArgs = []any{"hook", "--ember"}
+
+var askArgs = []any{"hook", "--ember-ask"}
+
+// askEntry is the waiting hook. It is not async: Claude Code reads its
+// decision. Claude Code still shows its own prompt meanwhile and takes
+// whichever answer comes first.
+func askEntry(bin string) map[string]any {
+	h := map[string]any{"type": "command", "command": shellQuote(bin) + askMarker, "timeout": AskTimeout}
+	if execForm {
+		h["command"] = bin
+		h["args"] = askArgs
+	}
+	return h
+}
 
 func entry(bin string) map[string]any {
 	h := map[string]any{"type": "command", "command": Command(bin), "async": true, "timeout": 10}
@@ -70,6 +92,8 @@ func Install(path, bin string) (backup string, err error) {
 			})
 			hooks[ev] = list
 		}
+		list, _ := hooks["PermissionRequest"].([]any)
+		hooks["PermissionRequest"] = append(list, map[string]any{"hooks": []any{askEntry(bin)}})
 	})
 }
 
@@ -90,7 +114,47 @@ func Installed(path string) bool {
 			return false
 		}
 	}
-	return true
+	return hasAsk(hooks["PermissionRequest"])
+}
+
+// Present reports whether any of ember's hooks are in the settings file,
+// even if some are missing (as after an update that added a hook).
+func Present(path string) bool {
+	settings, err := load(path)
+	if err != nil {
+		return false
+	}
+	hooks, _ := settings["hooks"].(map[string]any)
+	for _, v := range hooks {
+		if hasOurs(v) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasAsk(v any) bool {
+	groups, _ := v.([]any)
+	for _, g := range groups {
+		gm, _ := g.(map[string]any)
+		inner, _ := gm["hooks"].([]any)
+		for _, h := range inner {
+			if isAsk(h) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isAsk(h any) bool {
+	hm, _ := h.(map[string]any)
+	cmd, _ := hm["command"].(string)
+	if strings.HasSuffix(cmd, askMarker) {
+		return true
+	}
+	args, _ := hm["args"].([]any)
+	return len(args) == 2 && args[0] == askArgs[0] && args[1] == askArgs[1]
 }
 
 func rewrite(path string, edit func(map[string]any)) (string, error) {
@@ -220,6 +284,9 @@ func hasOurs(v any) bool {
 }
 
 func isOurs(h any) bool {
+	if isAsk(h) {
+		return true
+	}
 	hm, _ := h.(map[string]any)
 	cmd, _ := hm["command"].(string)
 	if strings.HasSuffix(cmd, marker) {
@@ -266,7 +333,10 @@ func InstalledBinary(path string) string {
 					continue
 				}
 				cmd, _ := h.(map[string]any)["command"].(string)
-				return shellUnquote(strings.TrimSuffix(cmd, marker))
+				if !strings.HasSuffix(cmd, marker) && !strings.HasSuffix(cmd, askMarker) {
+					return cmd // exec form: the command is the binary
+				}
+				return shellUnquote(strings.TrimSuffix(strings.TrimSuffix(cmd, askMarker), marker))
 			}
 		}
 	}

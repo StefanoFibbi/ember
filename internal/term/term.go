@@ -161,3 +161,10 @@ func Known(stateDir, sessionID string) bool {
 
 // ErrUnsupported means ember can't focus this kind of terminal.
 var ErrUnsupported = errors.New("can't switch to this terminal")
+
+func nameOr(in Info, def string) string {
+	if n := AppName(in); n != "" {
+		return n
+	}
+	return def
+}
