@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -185,8 +186,12 @@ func TestEmberCommandInstalledAndRemoved(t *testing.T) {
 	if !strings.Contains(string(raw), "hook --ember-prompt") {
 		t.Fatalf("prompt hook missing:\n%s", raw)
 	}
+	bin := "/usr/local/bin/ember"
+	if runtime.GOOS == "windows" {
+		bin = `"/usr/local/bin/ember"` // commandBody double-quotes it there
+	}
 	cmd, err := os.ReadFile(CommandPath(path))
-	if err != nil || !strings.Contains(string(cmd), "/usr/local/bin/ember slash ${CLAUDE_SESSION_ID} $ARGUMENTS") {
+	if err != nil || !strings.Contains(string(cmd), bin+" slash ${CLAUDE_SESSION_ID} $ARGUMENTS") {
 		t.Fatalf("command file: %v\n%s", err, cmd)
 	}
 	// Hooks from before /ember: no prompt hook, no command file.
