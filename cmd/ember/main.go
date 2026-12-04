@@ -237,6 +237,7 @@ func runTUI(args []string, setup bool) error {
 	if checkUpdates {
 		act.CheckUpdate = updateInfo
 	}
+	act.Version = shownVersion()
 	model := tui.New(mon, act)
 	if len(repaired) > 0 {
 		model = model.WithNotice(strings.Join(repaired, " "))

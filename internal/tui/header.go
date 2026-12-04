@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/StefanoFibbi/ember/internal/monitor"
 	"github.com/StefanoFibbi/ember/internal/warm"
@@ -37,10 +38,34 @@ func (m Model) logo(withWord bool) []string {
 		}
 		lines := make([]string, headerRows)
 		lines[1] = heading.Render(" ember")
+		if v := m.act.Version; v != "" {
+			lines[2] = dim.Render(" " + v)
+		}
 		return lines
 	}
 	t := partTime(m.cfg.Logo, m.animT)
-	return logoLines(t, t, showFlame, showWord, darkBackground())
+	lines := logoLines(t, t, showFlame, showWord, darkBackground())
+	if showWord {
+		lines = withVersion(lines, m.act.Version)
+	}
+	return lines
+}
+
+// withVersion writes the version on the logo's last line, which is empty
+// under the word, ending where the word ends.
+func withVersion(lines []string, v string) []string {
+	if v == "" || len(lines) < headerRows {
+		return lines
+	}
+	last := headerRows - 1
+	w := lipgloss.Width(lines[last])
+	room := len(wordMask[0])
+	if lipgloss.Width(v) > room {
+		v = ansi.Truncate(v, room, "…")
+	}
+	keep := w - 1 - lipgloss.Width(v)
+	lines[last] = ansi.Truncate(lines[last], keep, "") + dim.Render(v) + " "
+	return lines
 }
 
 // stillT is the fixed, good-looking frame a still logo is drawn at.
@@ -113,12 +138,17 @@ func (m Model) statusBlock(compact bool) []string {
 		return []string{"", need, w + dim.Render(fmt.Sprintf(" warmer (%d)", n)), l + dim.Render(" live status")}
 	}
 	label := func(s string) string { return dim.Render(fmt.Sprintf("%-10s", s)) }
-	return []string{
+	lines := []string{
 		"",
 		label("Sessions") + sessions,
 		label("Warmer") + warmer,
 		label("Live") + live,
 	}
+	// With the logo hidden, the version goes under the status instead.
+	if v := m.act.Version; v != "" && m.cfg.Logo == warm.LogoHidden {
+		lines = append(lines, label("Version")+dim.Render(v))
+	}
+	return lines
 }
 
 // hintGrid lays the hints out in columns of three rows, on the same lines

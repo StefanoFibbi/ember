@@ -25,6 +25,9 @@ type Actions struct {
 	// CheckUpdate asks for a newer ember release. A zero UpdateInfo means
 	// ember is up to date (or the check failed).
 	CheckUpdate func() UpdateInfo
+	// Version is ember's version as the header shows it, like v0.4.0 or
+	// "dev 1a2b3c4". Empty shows none.
+	Version string
 }
 
 // UpdateInfo describes a newer ember release.
