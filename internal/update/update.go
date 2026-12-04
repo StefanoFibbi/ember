@@ -162,7 +162,37 @@ func Newer(a, b string) bool {
 	case pb.pre == "":
 		return false
 	}
-	return pa.pre > pb.pre
+	return comparePre(pa.pre, pb.pre) > 0
+}
+
+// comparePre orders two pre-release labels the way semver does: each
+// dot-separated part in turn, numeric parts as numbers (beta.12 is newer
+// than beta.9), numeric parts before other parts, and a label that runs
+// out first is older (beta < beta.1).
+func comparePre(a, b string) int {
+	pa, pb := strings.Split(a, "."), strings.Split(b, ".")
+	for i := 0; i < len(pa) && i < len(pb); i++ {
+		na, errA := strconv.ParseUint(pa[i], 10, 64)
+		nb, errB := strconv.ParseUint(pb[i], 10, 64)
+		switch {
+		case errA == nil && errB == nil:
+			if na != nb {
+				if na > nb {
+					return 1
+				}
+				return -1
+			}
+		case errA == nil:
+			return -1
+		case errB == nil:
+			return 1
+		default:
+			if c := strings.Compare(pa[i], pb[i]); c != 0 {
+				return c
+			}
+		}
+	}
+	return len(pa) - len(pb)
 }
 
 type semver struct {
