@@ -27,23 +27,34 @@ func TestHeaderWidthSweep(t *testing.T) {
 	}
 }
 
-// A flame pixel in the top half of a cell under a lit pixel, with the
-// bottom half empty, shows a stripe of line spacing on some terminals.
-func TestFlameHasNoStripes(t *testing.T) {
-	for _, tm := range []float64{0, 0.4, 1.3, 2.2, 3.7, 5.1, 8.8} {
-		for _, halo := range []bool{true, false} {
-			px := make([][]pixel, logoPxH)
-			for y := range px {
-				px[y] = make([]pixel, flameW+2)
-			}
-			flame(px, 1, tm, halo)
-			for y := 2; y < logoPxH; y += 2 {
-				for x := range px[y] {
-					if px[y][x].set && px[y-1][x].set && !px[y+1][x].set {
-						t.Errorf("t=%v halo=%v: stripe above pixel %d,%d", tm, halo, x, y)
-					}
+// A lit pixel alone in the top half of a cell, under another lit pixel,
+// shows a stripe of line spacing between them on some terminals. No
+// frame of the logo may have one.
+func TestLogoHasNoStripes(t *testing.T) {
+	stripes := func(px [][]pixel) (out [][2]int) {
+		for y := 2; y+1 < len(px); y += 2 {
+			for x := range px[y] {
+				if px[y][x].set && px[y-1][x].set && !px[y+1][x].set {
+					out = append(out, [2]int{x, y})
 				}
 			}
 		}
+		return out
+	}
+	for _, tm := range []float64{0, 0.4, 1.3, 2.2, 3.7, 5.1, 8.8} {
+		for _, halo := range []bool{true, false} {
+			if s := stripes(logoPixels(tm, tm, true, true, halo)); len(s) > 0 {
+				t.Errorf("t=%v halo=%v: stripes above %v", tm, halo, s)
+			}
+		}
+	}
+	// The letters must need no filling, which would thicken their strokes.
+	px := make([][]pixel, logoPxH)
+	for y := range px {
+		px[y] = make([]pixel, len(wordMask[0]))
+	}
+	word(px, 0, 0)
+	if s := stripes(px); len(s) > 0 {
+		t.Errorf("the word has stripes above %v", s)
 	}
 }
