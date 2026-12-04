@@ -61,23 +61,20 @@ func TestReplyAllowsATool(t *testing.T) {
 	m, _ := waiting(t, "Bash", map[string]any{"command": "npm test", "description": "Run the tests"}, sugg)
 	out, _ := m.Update(key("r"))
 	m = out.(Model)
-	if m.view != replyView || !strings.Contains(m.vp.View(), "$ npm test") || !strings.Contains(m.vp.View(), "Bash(npm test)") {
+	if m.view != convView || !strings.Contains(m.vp.View(), "$ npm test") || !strings.Contains(m.vp.View(), "Bash(npm test)") {
 		t.Fatalf("reply page:\n%s", m.vp.View())
 	}
 	out, cmd := m.Update(key("2"))
 	m = out.(Model)
 	a := answered(t, cmd)
-	if !a.Allow || len(a.UpdatedPermissions) != 1 || m.view != listView {
+	if !a.Allow || len(a.UpdatedPermissions) != 1 || m.view != convView || m.reply.req != nil {
 		t.Errorf("answer = %+v, view %v", a, m.view)
 	}
 }
 
 func TestReplyDeniesWithAReason(t *testing.T) {
 	m, _ := waiting(t, "Bash", map[string]any{"command": "rm -rf /"}, nil)
-	m, _ = pressAll(m, "r", "2")
-	if !m.reply.typing {
-		t.Fatal("No should open the text box")
-	}
+	m, _ = pressAll(m, "r")
 	for _, r := range "use make clean" {
 		out, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
 		m = out.(Model)
@@ -121,7 +118,7 @@ func TestReplyClosesWhenAnsweredInTerminal(t *testing.T) {
 	m, _ = pressAll(m, "r")
 	out, _ := m.Update(scanMsg{sessions: m.all, warm: map[string]warm.Entry{}})
 	m = out.(Model)
-	if m.view == replyView || !strings.Contains(m.flash, "terminal") {
+	if m.view != convView || m.reply.req != nil || !strings.Contains(m.flash, "terminal") {
 		t.Errorf("view %v flash %q", m.view, m.flash)
 	}
 }
@@ -163,12 +160,12 @@ func TestReplyShot(t *testing.T) {
 
 func TestReplyTextBoxTakesShortcutKeys(t *testing.T) {
 	m, _ := waiting(t, "Bash", map[string]any{"command": "ls"}, nil)
-	m, _ = pressAll(m, "r", "2") // No: opens the text box
+	m, _ = pressAll(m, "r")
 	for _, r := range "why? quit r o c" {
 		out, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
 		m = out.(Model)
 	}
-	if m.view != replyView || m.reply.input.Value() != "why? quit r o c" {
+	if m.view != convView || m.reply.input.Value() != "why? quit r o c" {
 		t.Errorf("view %v, text %q", m.view, m.reply.input.Value())
 	}
 }
@@ -185,15 +182,15 @@ func TestReplyShowsAPromptItCantAnswer(t *testing.T) {
 	out, _ = m.Update(scanMsg{sessions: []*monitor.Session{s}, warm: map[string]warm.Entry{}})
 	m = out.(Model)
 	m, _ = pressAll(m, "r")
-	if m.view != replyView || !strings.Contains(m.vp.View(), "version?") || !strings.Contains(m.vp.View(), "started before the hook") {
+	if m.view != convView || !strings.Contains(m.vp.View(), "version?") || !strings.Contains(m.vp.View(), "started before the hook") {
 		t.Fatalf("view %v flash %q:\n%s", m.view, m.flash, m.vp.View())
 	}
 	m, cmd := pressAll(m, "1")
-	if cmd != nil || m.view != replyView || !strings.Contains(m.flash, "claude --resume s1") {
+	if cmd != nil || m.reply.req == nil || !strings.Contains(m.flash, "claude --resume s1") {
 		t.Errorf("picking should explain, not send: flash %q", m.flash)
 	}
 	out, _ = m.Update(scanMsg{sessions: []*monitor.Session{s}, warm: map[string]warm.Entry{}})
-	if out.(Model).view != replyView {
+	if out.(Model).reply.req == nil {
 		t.Error("closed while the prompt is still open")
 	}
 }

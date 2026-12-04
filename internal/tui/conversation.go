@@ -14,9 +14,9 @@ import (
 	"github.com/StefanoFibbi/ember/internal/transcript"
 )
 
-// The conversation page shows a session's whole transcript: your prompts,
-// Claude's replies as Markdown, each tool call on one line (t shows their
-// input and output) and Claude's reasoning folded into a single line.
+// The chat page (chat.go) shows a session's whole transcript: your prompts,
+// Claude's replies as Markdown, each tool call on one line (ctrl+t shows
+// their input and output) and Claude's reasoning folded into a single line.
 
 // conv is the state of the conversation page. It is a pointer in the model
 // so the background loader can fill its render cache.
@@ -103,7 +103,8 @@ func (m *Model) gotConversation(msg convMsg) {
 	c.loading = false
 	c.mu.Unlock()
 	if msg.err != nil {
-		m.vp.SetContent(warnSt.Render("  Can't read the conversation: " + msg.err.Error()))
+		c.content, c.loadedAny = warnSt.Render("  Can't read the conversation: "+msg.err.Error())+"\n", true
+		m.setChat()
 		return
 	}
 	atBottom := m.vp.AtBottom() || !c.loadedAny
@@ -111,7 +112,7 @@ func (m *Model) gotConversation(msg convMsg) {
 	if m.view != convView {
 		return
 	}
-	m.vp.SetContent(heading.Render(c.title) + "\n" + dim.Render("Whole conversation · reasoning folded · t shows tool output") + "\n\n" + c.content)
+	m.setChat()
 	if atBottom {
 		m.vp.GotoBottom()
 	}

@@ -26,7 +26,7 @@ func (m Model) fit(body, footer string) string {
 	lines := strings.Split(strings.TrimRight(body, "\n"), "\n")
 	room := h
 	if footer != "" {
-		room--
+		room -= strings.Count(footer, "\n") + 1
 	}
 	if len(lines) > room {
 		lines = lines[:max(0, room)]
@@ -61,22 +61,23 @@ func (m Model) hints() []hint {
 	case helpView:
 		return []hint{{"↑/↓", "scroll"}, {"esc", "back"}}
 	case sessionView:
-		return []hint{{"↑/↓", "sub-agent"}, {"enter", "open"}, {"r", "reply"}, {"c", "conversation"}, {"o", "open tab"}, {"w", "warm on/off"}, {"pgup/pgdn", "scroll"}, {"esc", "back"}, {"s", "settings"}, {"?", "help"}, m.quitHint()}
-	case replyView:
-		if m.reply != nil && m.reply.typing {
-			return []hint{{"enter", "send"}, {"esc", "cancel"}}
-		}
-		return []hint{{"↑/↓", "choose"}, {"enter", "pick"}, {"1-9", "pick"}, {"o", "open tab"}, {"pgup/pgdn", "scroll"}, {"esc", "back"}}
+		return []hint{{"↑/↓", "sub-agent"}, {"enter", "open"}, {"c", "chat"}, {"o", "open tab"}, {"w", "warm on/off"}, {"pgup/pgdn", "scroll"}, {"esc", "back"}, {"s", "settings"}, {"?", "help"}, m.quitHint()}
 	case convView:
-		tools := "show tool output"
+		tools := "tool output"
 		if m.conv != nil && m.conv.tools {
 			tools = "hide tool output"
 		}
-		return []hint{{"↑/↓ pgup/pgdn", "scroll"}, {"g/G", "top/end"}, {"t", tools}, {"r", "reply"}, {"o", "open tab"}, {"w", "warm on/off"}, {"esc", "back"}, {"?", "help"}, m.quitHint()}
+		h := []hint{{"type", "reply"}}
+		if m.reply != nil && m.reply.req != nil {
+			h = append(h, hint{"↑/↓ 1-9", "choose"}, hint{"enter", "send"})
+		} else {
+			h = append(h, hint{"enter", "send"}, hint{"↑/↓", "scroll"})
+		}
+		return append(h, hint{"pgup/pgdn", "scroll"}, hint{"ctrl+o", "open tab"}, hint{"ctrl+t", tools}, hint{"ctrl+w", "keep warm"}, hint{"ctrl+d", "details"}, hint{"esc", "back"})
 	case agentView:
 		return []hint{{"pgup/pgdn", "scroll"}, {"esc", "back"}, {"?", "help"}, m.quitHint()}
 	}
-	list := []hint{{"↑/↓", "move"}, {"enter", "details"}, {"r", "reply"}, {"c", "conversation"}, {"o", "open tab"}, {"w", "keep warm on/off"}, {"s", "settings"}}
+	list := []hint{{"↑/↓", "move"}, {"enter", "open"}, {"o", "open tab"}, {"w", "keep warm on/off"}, {"d", "details"}, {"s", "settings"}}
 	switch {
 	case m.showOld:
 		list = append(list, hint{"a", "hide old"})
@@ -98,34 +99,33 @@ func (m Model) helpText() string {
 	}
 	b.WriteString("\n" + m.section("Keys: session list") + "\n")
 	row("↑/↓ j/k", "move between sessions")
-	row("enter", "open a session: its prompt, Claude's last message, cache and sub-agents")
-	row("c", "read the session's whole conversation (reasoning folded, tool calls on one line)")
+	row("enter", "open the session's chat: the whole conversation, what Claude asks, and a box to reply")
 	row("o", "switch to the terminal tab the session runs in (background sessions open right here)")
 	row("w", "keep the session's cache warm (pick for how long), or stop")
+	row("d", "the session's details: cache, sub-agents and how to resume it")
 	row("s", "settings: live status, background warmer, warming defaults")
-	row("r", "reply: answer what the session asks (approval, question, plan), or send it your next prompt")
 	row("ctrl+r", "refresh now (ember also refreshes every second)")
 	row("a", "show or hide sessions idle for longer than the limit in settings (default 3 days)")
 	row("u", "update ember, when the list says a newer version is out (ember restarts)")
 	row("?", "this help")
 	row("q", "quit; unless you changed it in settings, this stops all warming")
-	b.WriteString("\n" + m.section("Keys: session and sub-agent pages") + "\n")
+
+	b.WriteString("\n" + m.section("Keys: chat") + "\n")
+	row("type", "your next prompt; enter sends it (ember types it into the session's tab)")
+	row("↑/↓ 1-9", "when Claude asks something, choose an answer; enter sends it")
+	row("type", "…or answer in your own words: a custom answer, what to do instead, or plan feedback")
+	row("", "Claude's own prompt stays in the terminal too: whichever you answer first wins")
+	row("pgup/pgdn", "scroll the conversation (the mouse wheel works too); ↑/↓ scroll when nothing is asked")
+	row("ctrl+o", "switch to the session's terminal tab")
+	row("ctrl+t", "show or hide each tool call's input and output")
+	row("ctrl+w", "keep the cache warm, or stop")
+	row("ctrl+d", "details and sub-agents")
+	row("esc", "clear the box; with the box empty, go back")
+
+	b.WriteString("\n" + m.section("Keys: details and sub-agent pages") + "\n")
 	row("↑/↓", "choose a sub-agent")
 	row("enter", "open the sub-agent's task, tool calls and result")
 	row("pgup/pgdn", "scroll (the mouse wheel works too)")
-	row("c", "read the session's whole conversation")
-	row("esc", "go back")
-
-	b.WriteString("\n" + m.section("Keys: reply") + "\n")
-	row("↑/↓ 1-9", "choose an answer; enter sends it to Claude")
-	row("", "Claude's own prompt stays in the terminal too: whichever you answer first wins")
-	row("", "a prompt for an idle session is typed into its tab (Terminal, iTerm2, Ghostty, tmux, WezTerm, kitty)")
-	row("esc", "go back without answering")
-
-	b.WriteString("\n" + m.section("Keys: conversation") + "\n")
-	row("↑/↓ pgup/pgdn", "scroll; new messages scroll in while you're at the end")
-	row("g / G", "jump to the start or the end")
-	row("t", "show or hide each tool call's input and output")
 	row("esc", "go back")
 
 	b.WriteString("\n" + m.section("States") + "\n")

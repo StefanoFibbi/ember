@@ -44,20 +44,28 @@ func conversationModel(t *testing.T) Model {
 func run(m Model, msg tea.Msg) Model {
 	out, cmd := m.Update(msg)
 	m = out.(Model)
-	if cmd != nil {
-		if res := cmd(); res != nil {
-			if _, ok := res.(convMsg); ok {
-				out, _ = m.Update(res)
-				m = out.(Model)
+	var feed func(tea.Cmd)
+	feed = func(cmd tea.Cmd) {
+		if cmd == nil {
+			return
+		}
+		switch res := cmd().(type) {
+		case convMsg:
+			out, _ = m.Update(res)
+			m = out.(Model)
+		case tea.BatchMsg:
+			for _, c := range res {
+				feed(c)
 			}
 		}
 	}
+	feed(cmd)
 	return m
 }
 
 func TestConversationPage(t *testing.T) {
 	m := conversationModel(t)
-	m = run(m, key("c"))
+	m = run(m, key("enter"))
 	if m.view != convView {
 		t.Fatalf("view = %v, want the conversation", m.view)
 	}
@@ -71,9 +79,9 @@ func TestConversationPage(t *testing.T) {
 		t.Error("reasoning or tool input shown while folded")
 	}
 
-	m = run(m, key("t"))
+	m = run(m, tea.KeyMsg{Type: tea.KeyCtrlT})
 	if !strings.Contains(m.conv.content, "$ go test ./auth/...") || !strings.Contains(m.conv.content, "expected SameSite=None") {
-		t.Error("t did not show tool input and output")
+		t.Error("ctrl+t did not show tool input and output")
 	}
 
 	out, _ := m.Update(key("esc"))
@@ -95,7 +103,7 @@ func TestConversationShot(t *testing.T) {
 		m = run(m, key("c"))
 	}
 	if os.Getenv("EMBER_SHOT_TOOLS") != "" {
-		m = run(m, key("t"))
+		m = run(m, tea.KeyMsg{Type: tea.KeyCtrlT})
 	}
 	if err := os.WriteFile(out, []byte(m.View()), 0o600); err != nil {
 		t.Fatal(err)
