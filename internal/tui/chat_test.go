@@ -130,8 +130,11 @@ func TestReplyStepsThroughQuestions(t *testing.T) {
 		t.Fatalf("qIdx = %d after answering both", m.reply.qIdx)
 	}
 	m, _ = pressAll(m, "left", "left")
-	if m.reply.qIdx != 0 || m.reply.sel != 0 {
-		t.Fatalf("back on the first question: qIdx %d sel %d", m.reply.qIdx, m.reply.sel)
+	if m.reply.qIdx != 0 || m.reply.sel != 0 || m.chosenOption() != 0 {
+		t.Fatalf("back on the first question: qIdx %d sel %d chosen %d", m.reply.qIdx, m.reply.sel, m.chosenOption())
+	}
+	if !strings.Contains(m.vp.View(), "← your answer") {
+		t.Fatalf("earlier answer not marked:\n%s", m.vp.View())
 	}
 	m, _ = pressAll(m, "2") // SQLite instead; the next unanswered is none, so Submit
 	if m.reply.qIdx != 2 {
@@ -207,6 +210,9 @@ func TestReplyShot(t *testing.T) {
 		m, _ = pressAll(m, "r", "1", "1")
 		if os.Getenv("EMBER_SHOT_KIND") == "review" {
 			m, _ = pressAll(m, "5", "right")
+		}
+		if os.Getenv("EMBER_SHOT_BACK") != "" {
+			m, _ = pressAll(m, "5", "2", "left", "left", "left")
 		}
 		if err := os.WriteFile(out, []byte(m.View()), 0o600); err != nil {
 			t.Fatal(err)

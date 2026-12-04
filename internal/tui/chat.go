@@ -242,23 +242,64 @@ func (m *Model) promptBlock() string {
 	if r.readonly != "" {
 		b.WriteString(warnSt.Render(wrapPlain("ember can't answer this one. "+r.readonly, w)) + "\n\n")
 	}
+	chosen := m.chosenOption()
 	for i, o := range m.replyOptions() {
-		mark := "  "
-		if req.Kind() == ask.Question && r.multi[i] {
-			mark = okMark.Render("✓ ")
+		ticked := req.Kind() == ask.Question && (r.multi[i] || i == chosen)
+		mark, label := "  ", o.label
+		if ticked {
+			mark = "✓ "
 		}
-		line := fmt.Sprintf("%s%d. %s", mark, i+1, o.label)
-		if i == r.sel && r.readonly == "" {
-			line = selected.Render("> " + line)
-		} else {
-			line = "  " + line
+		suffix := ""
+		if i == chosen {
+			suffix = "  " + okMark.Render("← your answer")
+			if o.typed {
+				o.note = "you wrote: " + r.answers[r.req.Questions()[r.qIdx].Question]
+			}
 		}
+		var line string
+		switch {
+		case i == r.sel && r.readonly == "":
+			line = selected.Render(fmt.Sprintf("> %s%d. %s", mark, i+1, label))
+		case ticked:
+			line = "  " + okMark.Render(fmt.Sprintf("%s%d. %s", mark, i+1, label))
+		default:
+			line = fmt.Sprintf("  %s%d. %s", mark, i+1, label)
+		}
+		line += suffix
 		b.WriteString(line + "\n")
 		if o.note != "" {
 			b.WriteString("       " + dim.Render(clip(o.note, max(10, w-10))) + "\n")
 		}
 	}
 	return b.String()
+}
+
+// chosenOption is the option holding the answer you already gave to the
+// question on screen (the "Type something" option for a typed answer), or
+// -1. Multi-select answers show as ticks instead.
+func (m *Model) chosenOption() int {
+	r := m.reply
+	if r == nil || r.req == nil || r.req.Kind() != ask.Question {
+		return -1
+	}
+	qs := r.req.Questions()
+	if r.qIdx >= len(qs) {
+		return -1
+	}
+	q := qs[r.qIdx]
+	a, ok := r.answers[q.Question]
+	if !ok {
+		return -1
+	}
+	for i, o := range q.Options {
+		if o.Label == a {
+			return i
+		}
+		if q.MultiSelect && r.multi[i] {
+			return -1 // ticks show it
+		}
+	}
+	return len(q.Options)
 }
 
 // replyOptions lists the choices for the current prompt.
@@ -434,13 +475,18 @@ func (m *Model) questionTabs(qs []ask.QuestionItem, width int) string {
 	r := m.reply
 	var parts []string
 	for i, q := range qs {
-		box := "☐ "
-		if _, ok := r.answers[q.Question]; ok {
-			box = "☒ "
-		}
-		label := box + clip(firstNonEmpty(q.Header, transcript.FirstLine(q.Question, 20)), 20)
-		if i == r.qIdx {
-			label = selected.Render(" " + label + " ")
+		_, done := r.answers[q.Question]
+		name := clip(firstNonEmpty(q.Header, transcript.FirstLine(q.Question, 20)), 20)
+		var label string
+		switch {
+		case i == r.qIdx && done:
+			label = selected.Render(" ☒ " + name + " ")
+		case i == r.qIdx:
+			label = selected.Render(" ☐ " + name + " ")
+		case done:
+			label = okMark.Render("☒ " + name)
+		default:
+			label = "☐ " + name
 		}
 		parts = append(parts, label)
 	}
