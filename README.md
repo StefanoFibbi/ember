@@ -37,6 +37,7 @@ ember watches all your sessions in one terminal and, for the sessions you pick, 
 - **A chat page per session**: the whole conversation (tool calls on one line each, reasoning folded away), whatever Claude is asking with its options right under it, and a box to type your reply.
 - **Session details**: your last prompt, Claude's last message rendered as Markdown (tables included), cache state, and the exact command to resume it.
 - **Sub-agents**: see what each one was asked and what it found.
+- **`/ember 1h` inside Claude Code** keeps the session you are in warm for an hour, without opening ember.
 - **Cache warming per session**, for a time limit you choose (1h to 24h), with safety stops: a ping that misses the cache, an expired cache or closing ember all stop warming.
 - **Cost report**: what the pings cost against the rebuilds they saved, per session.
 - **Runs everywhere**: macOS, Linux and Windows, with a background warmer that starts at login on macOS and Windows.
@@ -237,7 +238,7 @@ The first time you start `ember`, it opens a setup screen. Move with ↑/↓, ch
 
 | Setting | What it does | Recommended |
 | --- | --- | --- |
-| **Live status** | Adds ember's hooks to `~/.claude/settings.json`, so approvals, questions and finished turns show up instantly. Your settings file is backed up first. | on |
+| **Live status** | Adds ember's hooks to `~/.claude/settings.json`, so approvals, questions and finished turns show up instantly, and the [`/ember` command](#from-inside-claude-code-ember-1h) to Claude Code. Your settings file is backed up first. | on |
 | **Idle compaction** | Claude Code summarises long conversations left idle for about an hour, which throws away the cache ember keeps warm. Off keeps their full history. This is a global Claude Code setting. | off |
 | **Background warmer** | Runs the warmer at login, so sessions stay warm without ember open. macOS and Windows. | on |
 | **Keep warm for** | The time limit highlighted first when you press `w`. | 4h |
@@ -300,6 +301,25 @@ A 🔥 after the state marks a session ember is keeping warm right now: warming 
 ## Keeping caches warm
 
 Select a session and press `w`. Pick how long to keep it warm with ←/→ or the keys 1 to 5 (1h, 2h, 4h, 8h or 24h) and press Enter. Press `w` again to stop. A session whose cache has already expired can't be warmed: send it a message first.
+
+### From inside Claude Code: `/ember 1h`
+
+You don't have to switch to ember. In any Claude Code session, type:
+
+| Command | What it does |
+| --- | --- |
+| `/ember 1h` | Keep this session's cache warm for an hour. Any length works: `30m`, `2h`, `1h30m`, `1d`, and a bare number is hours (`/ember 3`) |
+| `/ember` | The same, for your **max warm** time (4h by default) |
+| `/ember off` | Stop keeping it warm |
+| `/ember status` | Whether ember keeps it warm, until when, and what the pings cost so far |
+
+Claude Code answers on the spot, for example `ember keeps this session's cache warm for 1h, until 16:30.`, under a line saying the prompt was blocked by a hook. That is how it should look: ember's hook handles the command and stops it before it reaches Claude, so it uses no tokens and leaves nothing in the conversation.
+
+It works with ember open or closed, as long as a warmer runs (the **Background warmer** setting, or `ember warmer`); the answer tells you when none does. The session shows as kept warm in ember's list like any other.
+
+`/ember` comes with **Live status**: turning it on (or `ember install`) adds the hook and the command file `~/.claude/commands/ember.md`. Sessions that were already open pick it up when you restart or resume them. Until then `/ember` still works there, but Claude runs it as a shell command and asks you to approve it.
+
+### What a ping is
 
 Just before the cache would expire, the warmer runs:
 
@@ -408,7 +428,7 @@ The charts and these numbers come from [`tools/savingscharts`](tools/savingschar
 | `ember cost [--json] [--days N]` | The cost report. Also `ember --cost-report` |
 | `ember config` | Show the settings and where they live |
 | `ember update [--check] [-y]` | Update ember to the latest release. `--check` only checks; `-y` doesn't ask first |
-| `ember install` / `ember uninstall` | Add or remove the live status hooks |
+| `ember install` / `ember uninstall` | Add or remove the live status hooks and the `/ember` command |
 | `ember -h`, `ember --help` | Help: commands, keys, states and columns |
 | `ember --version` | The version |
 
@@ -485,7 +505,7 @@ Remove the background warmer and the hooks first, then the program and its files
 ```bash
 ember service uninstall      # macOS: the launchd agent
 systemctl --user disable --now ember-warmer && rm ~/.config/systemd/user/ember-warmer.service   # Linux, if you set it up
-ember uninstall              # the hooks in ~/.claude/settings.json
+ember uninstall              # the hooks in ~/.claude/settings.json and the /ember command
 rm "$(command -v ember)"     # or: brew uninstall ember
 rm -rf ~/.ember
 ```
@@ -537,6 +557,7 @@ On macOS, the first time ember switches tabs or types into Terminal, iTerm2 or G
 - **Transcripts** in `~/.claude/projects/<project>/<session>.jsonl` give each session's title, last messages, tool calls, sub-agents (`<session>/subagents/agent-*.jsonl`) and the cache usage of every request.
 - **Hooks** append Claude Code events to `~/.ember/events.jsonl`. They tell ember when a session waits for a permission, asks a question, finishes, fails or exits, which a transcript alone can't show. ember's own pings set `EMBER_INTERNAL=1`, so the hooks ignore them.
 - **Answering** uses a second `PermissionRequest` hook (`ember hook --ember-ask`) that is not async. It writes the request to `~/.ember/asks/` and waits for your answer there, which it passes back to Claude Code as the hook's decision. It keeps waiting while ember is closed, so you can open ember later and answer there. That never holds a session up, because Claude Code shows the same prompt in the terminal at once and takes whichever answer comes first; the hook stops as soon as the prompt is answered in the terminal or the session ends.
+- **`/ember`** is a third hook, on `UserPromptSubmit` (`ember hook --ember-prompt`), also not async. For a prompt that is the `/ember` command it updates `~/.ember/warm.json` and blocks the prompt with its answer as the reason; for every other prompt it prints nothing. The command file `~/.claude/commands/ember.md` exists so Claude Code knows the command (an unknown one never reaches the hooks), and tells Claude to run `ember slash <session> <arguments>` in a session that doesn't run the hook yet. ember never replaces or removes an `ember.md` it didn't write.
 - **Tabs**: when a session starts, the hook notes its terminal (tty, tmux, WezTerm or kitty pane, background-session id) in `~/.ember/terms/`.
 - **Cache timers** run from when the last request was sent, with the TTL Claude Code requested.
 - **The warmer** sleeps until the next ping is due rather than polling, and only one warmer runs at a time.

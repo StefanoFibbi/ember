@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -78,6 +79,17 @@ func RecordEvent(r io.Reader) (Event, error) {
 		_ = json.Unmarshal(raw, &extra)
 		ev.NotificationType = extra.Type
 	}
+	if ev.HookEventName == "UserPromptSubmit" {
+		// "/ember 1h" is answered by ember's own hook and never starts a
+		// turn, so it must not make the session look busy.
+		var extra struct {
+			Prompt string `json:"prompt"`
+		}
+		_ = json.Unmarshal(raw, &extra)
+		if _, ok := SlashArgs(extra.Prompt); ok {
+			return Event{}, nil
+		}
+	}
 	if ev.SessionID == "" {
 		return Event{}, nil
 	}
@@ -100,6 +112,23 @@ func RecordEvent(r io.Reader) (Event, error) {
 	defer f.Close()
 	_, err = f.Write(append(line, '\n'))
 	return ev, err
+}
+
+// SlashCommand is what you type in Claude Code to talk to ember.
+const SlashCommand = "/ember"
+
+// SlashArgs reports whether a prompt is the /ember command, and returns
+// what follows it ("1h" for "/ember 1h").
+func SlashArgs(prompt string) (string, bool) {
+	p := strings.TrimSpace(prompt)
+	if p == SlashCommand {
+		return "", true
+	}
+	rest, ok := strings.CutPrefix(p, SlashCommand)
+	if !ok || !strings.ContainsAny(rest[:1], " \t\n") {
+		return "", false
+	}
+	return strings.TrimSpace(rest), true
 }
 
 // Latest returns the most recent event per session from the log, ignoring
