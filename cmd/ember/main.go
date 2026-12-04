@@ -26,6 +26,7 @@ import (
 	"github.com/StefanoFibbi/ember/internal/hooks"
 	"github.com/StefanoFibbi/ember/internal/monitor"
 	"github.com/StefanoFibbi/ember/internal/service"
+	"github.com/StefanoFibbi/ember/internal/slash"
 	"github.com/StefanoFibbi/ember/internal/term"
 	"github.com/StefanoFibbi/ember/internal/transcript"
 	"github.com/StefanoFibbi/ember/internal/tui"
@@ -50,9 +51,15 @@ Usage:
   ember cost [--json] [--days N]  what keeping caches warm cost and saved (also --cost-report)
   ember config                  show settings and where to change them
   ember update [--check] [-y]   update ember to the latest release (--check: only check; -y: don't ask)
-  ember install | uninstall     add or remove ember's hooks in ~/.claude/settings.json
+  ember install | uninstall     add or remove ember's hooks in ~/.claude/settings.json and the /ember command
   ember -h | --help             this help
   ember --version
+
+Inside Claude Code (needs ember's hooks: ember install, or Live status in the settings):
+  /ember 1h           keep this session's prompt cache warm for an hour (30m, 2h, 1d...)
+  /ember              the same, for max_warm
+  /ember off          stop keeping it warm
+  /ember status       show whether ember keeps it warm, and until when
 
 Options for ember and ember ls:
   --days N            include sessions active in the last N days (default 7)
@@ -137,10 +144,23 @@ func main() {
 			ask.Wait(events.Dir(), os.Stdin, os.Stdout)
 			return
 		}
+		if len(args) > 0 && args[0] == "--ember-prompt" {
+			// Answers "/ember 1h" typed in Claude Code; prints nothing otherwise.
+			slash.Hook(os.Stdin, os.Stdout)
+			return
+		}
 		// Called by Claude Code. Never fail: a hook error must not disturb a session.
 		ev, _ := events.RecordEvent(os.Stdin)
 		recordTerminal(ev)
 		return
+	case "slash":
+		// What the /ember command file has Claude run in a session that
+		// doesn't run ember's hook yet: ember slash <session-id> [1h|off|status]
+		if len(args) == 0 {
+			err = fmt.Errorf("usage: ember slash <session-id> [1h | off | status]")
+			break
+		}
+		fmt.Println(slash.Run(args[0], "", strings.Join(args[1:], " "), time.Now()))
 	case "version", "--version":
 		fmt.Println("ember", version)
 	case "help", "-h", "--help":
@@ -312,6 +332,7 @@ func runInstall() error {
 		return err
 	}
 	fmt.Printf("Added ember's hooks to %s.\n", path)
+	fmt.Printf("Added the /ember command (%s): type /ember 1h in Claude Code to keep that session warm.\n", hooks.CommandPath(path))
 	if backup != "" {
 		fmt.Printf("Your previous settings are saved at %s.\n", backup)
 	}
@@ -325,7 +346,7 @@ func runUninstall() error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Removed ember's hooks from %s.\n", path)
+	fmt.Printf("Removed ember's hooks and the /ember command from %s.\n", filepath.Dir(path))
 	if backup != "" {
 		fmt.Printf("Your previous settings are saved at %s.\n", backup)
 	}

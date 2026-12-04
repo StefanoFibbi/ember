@@ -207,7 +207,7 @@ func repairBackground() []string {
 	case hooks.Present(settings):
 		// Hooks from an older ember: add the ones this version brings.
 		if _, err := hooks.Install(settings, cur); err == nil {
-			did = append(did, "Updated ember's hooks: you can now answer Claude's prompts from ember (open a session that needs you). Restart sessions that were already open so they pick up the new hook.")
+			did = append(did, "Updated ember's hooks: you can answer Claude's prompts from ember, and type /ember 1h in Claude Code to keep that session warm. Restart sessions that were already open so they pick up the new hooks.")
 		}
 	}
 	if service.Supported() && service.Installed() {

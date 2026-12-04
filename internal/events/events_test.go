@@ -42,3 +42,34 @@ func TestRecordSkipsInternal(t *testing.T) {
 		t.Errorf("expected no log for internal sessions")
 	}
 }
+
+func TestSlashArgs(t *testing.T) {
+	for prompt, want := range map[string]string{
+		"/ember": "", "/ember 1h": "1h", "  /ember   off \n": "off", "/ember\t2h": "2h",
+	} {
+		if got, ok := SlashArgs(prompt); !ok || got != want {
+			t.Errorf("SlashArgs(%q) = %q, %v; want %q", prompt, got, ok, want)
+		}
+	}
+	for _, prompt := range []string{"", "/embers", "/ember-x 1h", "run /ember 1h", "ember 1h"} {
+		if _, ok := SlashArgs(prompt); ok {
+			t.Errorf("SlashArgs(%q) matched", prompt)
+		}
+	}
+}
+
+func TestRecordSkipsTheEmberCommand(t *testing.T) {
+	t.Setenv("EMBER_HOME", t.TempDir())
+	t.Setenv(SkipEnv, "")
+	_ = Record(strings.NewReader(`{"hook_event_name":"Stop","session_id":"a"}`))
+	_ = Record(strings.NewReader(`{"hook_event_name":"UserPromptSubmit","session_id":"a","prompt":"/ember 1h"}`))
+	got, _ := Latest(time.Time{})
+	if got["a"].HookEventName != "Stop" {
+		t.Errorf("/ember was recorded as a turn: %+v", got["a"])
+	}
+	_ = Record(strings.NewReader(`{"hook_event_name":"UserPromptSubmit","session_id":"a","prompt":"fix it"}`))
+	got, _ = Latest(time.Time{})
+	if got["a"].HookEventName != "UserPromptSubmit" {
+		t.Errorf("a real prompt wasn't recorded: %+v", got["a"])
+	}
+}

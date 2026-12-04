@@ -171,3 +171,45 @@ func TestAskHookInstalledAndRepaired(t *testing.T) {
 		t.Errorf("uninstall left ember hooks:\n%s", raw)
 	}
 }
+
+func TestEmberCommandInstalledAndRemoved(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	if _, err := Install(path, "/usr/local/bin/ember"); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(path)
+	if !strings.Contains(string(raw), "hook --ember-prompt") {
+		t.Fatalf("prompt hook missing:\n%s", raw)
+	}
+	cmd, err := os.ReadFile(CommandPath(path))
+	if err != nil || !strings.Contains(string(cmd), "/usr/local/bin/ember slash ${CLAUDE_SESSION_ID} $ARGUMENTS") {
+		t.Fatalf("command file: %v\n%s", err, cmd)
+	}
+	// Hooks from before /ember: no prompt hook, no command file.
+	_ = os.Remove(CommandPath(path))
+	if Installed(path) || !Present(path) {
+		t.Error("without the command file, hooks should count as present but not installed")
+	}
+	if _, err := Install(path, "/usr/local/bin/ember"); err != nil || !Installed(path) {
+		t.Fatalf("reinstall: %v", err)
+	}
+	if _, err := Uninstall(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(CommandPath(path)); !os.IsNotExist(err) {
+		t.Error("uninstall left the command file")
+	}
+
+	// An /ember command of your own is left alone, both ways.
+	mine := []byte("my own ember command\n")
+	_ = os.WriteFile(CommandPath(path), mine, 0o600)
+	if _, err := Install(path, "/usr/local/bin/ember"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Uninstall(path); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(CommandPath(path)); string(got) != string(mine) {
+		t.Errorf("ember changed a command file that isn't its own: %q", got)
+	}
+}

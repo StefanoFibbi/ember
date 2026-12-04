@@ -32,6 +32,11 @@ const marker = " hook --ember"
 // you answer Claude's prompts from ember (see package ask).
 const askMarker = " hook --ember-ask"
 
+// promptMarker identifies ember's UserPromptSubmit hook that answers the
+// /ember command typed in Claude Code (see package slash). It is not
+// async, so it can stop the prompt before it reaches Claude.
+const promptMarker = " hook --ember-prompt"
+
 // AskTimeout is the waiting hook's timeout in seconds. The hook itself
 // gives up well before it.
 var AskTimeout = 12*60*60 + 600
@@ -58,6 +63,17 @@ var hookArgs = []any{"hook", "--ember"}
 
 var askArgs = []any{"hook", "--ember-ask"}
 
+var promptArgs = []any{"hook", "--ember-prompt"}
+
+func promptEntry(bin string) map[string]any {
+	h := map[string]any{"type": "command", "command": shellQuote(bin) + promptMarker, "timeout": 10}
+	if execForm {
+		h["command"] = bin
+		h["args"] = promptArgs
+	}
+	return h
+}
+
 // askEntry is the waiting hook. It is not async: Claude Code reads its
 // decision. Claude Code still shows its own prompt meanwhile and takes
 // whichever answer comes first.
@@ -83,6 +99,14 @@ func entry(bin string) map[string]any {
 // earlier ember entries. It writes a timestamped backup first and returns
 // the backup path ("" when the file did not exist).
 func Install(path, bin string) (backup string, err error) {
+	backup, err = install(path, bin)
+	if err == nil {
+		err = writeCommand(path, bin)
+	}
+	return backup, err
+}
+
+func install(path, bin string) (backup string, err error) {
 	return rewrite(path, func(hooks map[string]any) {
 		removeOurs(hooks)
 		for _, ev := range Events {
@@ -94,12 +118,18 @@ func Install(path, bin string) (backup string, err error) {
 		}
 		list, _ := hooks["PermissionRequest"].([]any)
 		hooks["PermissionRequest"] = append(list, map[string]any{"hooks": []any{askEntry(bin)}})
+		list, _ = hooks["UserPromptSubmit"].([]any)
+		hooks["UserPromptSubmit"] = append(list, map[string]any{"hooks": []any{promptEntry(bin)}})
 	})
 }
 
 // Uninstall removes ember's hooks from the settings file at path.
 func Uninstall(path string) (backup string, err error) {
-	return rewrite(path, removeOurs)
+	backup, err = rewrite(path, removeOurs)
+	if err == nil {
+		err = removeCommand(path)
+	}
+	return backup, err
 }
 
 // Installed reports whether every ember hook is present in the settings file.
@@ -114,7 +144,7 @@ func Installed(path string) bool {
 			return false
 		}
 	}
-	return hasAsk(hooks["PermissionRequest"])
+	return hasAsk(hooks["PermissionRequest"]) && hasKind(hooks["UserPromptSubmit"], promptMarker, promptArgs) && commandOK(path)
 }
 
 // Present reports whether any of ember's hooks are in the settings file,
@@ -133,13 +163,17 @@ func Present(path string) bool {
 	return false
 }
 
-func hasAsk(v any) bool {
+func hasAsk(v any) bool { return hasKind(v, askMarker, askArgs) }
+
+// hasKind reports whether the hook groups hold one of ember's hooks of the
+// given kind (its command suffix, or its arguments in exec form).
+func hasKind(v any, suffix string, args []any) bool {
 	groups, _ := v.([]any)
 	for _, g := range groups {
 		gm, _ := g.(map[string]any)
 		inner, _ := gm["hooks"].([]any)
 		for _, h := range inner {
-			if isAsk(h) {
+			if isKind(h, suffix, args) {
 				return true
 			}
 		}
@@ -147,15 +181,19 @@ func hasAsk(v any) bool {
 	return false
 }
 
-func isAsk(h any) bool {
+func isKind(h any, suffix string, want []any) bool {
 	hm, _ := h.(map[string]any)
 	cmd, _ := hm["command"].(string)
-	if strings.HasSuffix(cmd, askMarker) {
+	if strings.HasSuffix(cmd, suffix) {
 		return true
 	}
 	args, _ := hm["args"].([]any)
-	return len(args) == 2 && args[0] == askArgs[0] && args[1] == askArgs[1]
+	return len(args) == 2 && args[0] == want[0] && args[1] == want[1]
 }
+
+func isAsk(h any) bool { return isKind(h, askMarker, askArgs) }
+
+func isPrompt(h any) bool { return isKind(h, promptMarker, promptArgs) }
 
 func rewrite(path string, edit func(map[string]any)) (string, error) {
 	return rewriteSettings(path, func(settings map[string]any) {
@@ -284,7 +322,7 @@ func hasOurs(v any) bool {
 }
 
 func isOurs(h any) bool {
-	if isAsk(h) {
+	if isAsk(h) || isPrompt(h) {
 		return true
 	}
 	hm, _ := h.(map[string]any)
@@ -333,10 +371,12 @@ func InstalledBinary(path string) string {
 					continue
 				}
 				cmd, _ := h.(map[string]any)["command"].(string)
-				if !strings.HasSuffix(cmd, marker) && !strings.HasSuffix(cmd, askMarker) {
-					return cmd // exec form: the command is the binary
+				for _, m := range []string{marker, askMarker, promptMarker} {
+					if b, ok := strings.CutSuffix(cmd, m); ok {
+						return shellUnquote(b)
+					}
 				}
-				return shellUnquote(strings.TrimSuffix(strings.TrimSuffix(cmd, askMarker), marker))
+				return cmd // exec form: the command is the binary
 			}
 		}
 	}
