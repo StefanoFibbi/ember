@@ -146,6 +146,8 @@ func TestInstalledBinary(t *testing.T) {
 }
 
 func TestAskHookInstalledAndRepaired(t *testing.T) {
+	defer func(old bool) { execForm = old }(execForm)
+	execForm = false // these tests read the shell-form command line
 	path := filepath.Join(t.TempDir(), "settings.json")
 	if _, err := Install(path, "/usr/local/bin/ember"); err != nil {
 		t.Fatal(err)
@@ -173,6 +175,8 @@ func TestAskHookInstalledAndRepaired(t *testing.T) {
 }
 
 func TestEmberCommandInstalledAndRemoved(t *testing.T) {
+	defer func(old bool) { execForm = old }(execForm)
+	execForm = false // these tests read the shell-form command line
 	path := filepath.Join(t.TempDir(), "settings.json")
 	if _, err := Install(path, "/usr/local/bin/ember"); err != nil {
 		t.Fatal(err)
