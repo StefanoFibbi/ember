@@ -214,6 +214,16 @@ func (m *Model) settingsRows() []setting {
 			},
 		},
 		{
+			section: "Session list",
+			label:   "Show ended sessions",
+			help:    "No: sessions whose Claude Code process exited (you quit them, or ended them with x) are left out of the list. Press a on the list to show them. Sessions being kept warm always show. Needs live status.",
+			options: yesNo,
+			current: func(m *Model) int { return boolIdx(!m.cfg.HideEnded) },
+			apply: func(m *Model, i int) error {
+				return m.updateConfig(func(c *warm.Config) { c.HideEnded = i == 1 })
+			},
+		},
+		{
 			section: "Updates",
 			label:   "Check for updates",
 			help:    "When ember starts, it asks GitHub (in the background, for at most 3 seconds) whether a newer release is out, and shows a line on the session list if so. Nothing about you or your sessions is sent.",

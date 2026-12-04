@@ -50,6 +50,9 @@ func (m Model) quitHint() hint {
 
 // hints returns the keys for the current screen.
 func (m Model) hints() []hint {
+	if m.confirmEnd != "" {
+		return []hint{{"y", "end session"}, {"any key", "cancel"}}
+	}
 	if m.picking != "" {
 		return []hint{{"←/→", "choose"}, {"enter", "keep warm"}, {"1-5", "pick"}, {"esc", "cancel"}}
 	}
@@ -62,7 +65,7 @@ func (m Model) hints() []hint {
 	case helpView:
 		return []hint{{"↑/↓", "scroll"}, {"esc", "back"}}
 	case sessionView:
-		return []hint{{"↑/↓", "sub-agent"}, {"enter", "open"}, {"c", "chat"}, {"o", "open tab"}, {"w", "warm on/off"}, {"pgup/pgdn", "scroll"}, {"esc", "back"}, {"s", "settings"}, {"?", "help"}, m.quitHint()}
+		return []hint{{"↑/↓", "sub-agent"}, {"enter", "open"}, {"c", "chat"}, {"o", "open tab"}, {"w", "warm on/off"}, {"x", "end"}, {"pgup/pgdn", "scroll"}, {"esc", "back"}, {"s", "settings"}, {"?", "help"}, m.quitHint()}
 	case convView:
 		tools := "tool output"
 		if m.conv != nil && m.conv.tools {
@@ -81,7 +84,7 @@ func (m Model) hints() []hint {
 	case agentView:
 		return []hint{{"pgup/pgdn", "scroll"}, {"esc", "back"}, {"?", "help"}, m.quitHint()}
 	}
-	list := []hint{{"↑/↓", "move"}, {"enter", "open"}, {"o", "open tab"}, {"w", "keep warm on/off"}, {"d", "details"}, {"s", "settings"}}
+	list := []hint{{"↑/↓", "move"}, {"enter", "open"}, {"o", "open tab"}, {"w", "keep warm on/off"}, {"d", "details"}, {"x", "end"}, {"s", "settings"}}
 	switch {
 	case m.showOld:
 		list = append(list, hint{"a", "hide old"})
@@ -107,9 +110,10 @@ func (m Model) helpText() string {
 	row("o", "switch to the terminal tab the session runs in (background sessions open right here)")
 	row("w", "keep the session's cache warm (pick for how long), or stop")
 	row("d", "the session's details: cache, sub-agents and how to resume it")
+	row("x", "end an idle session: its Claude Code process exits (you confirm with y first); resume it later with claude --resume")
 	row("s", "settings: live status, background warmer, warming defaults")
 	row("ctrl+r", "refresh now (ember also refreshes every second)")
-	row("a", "show or hide sessions idle for longer than the limit in settings (default 3 days)")
+	row("a", "show or hide sessions idle for longer than the limit in settings (default 3 days), and ended ones if settings hide them")
 	row("u", "update ember, when the list says a newer version is out (ember restarts)")
 	row("?", "this help")
 	row("q", "quit; unless you changed it in settings, this stops all warming")
@@ -130,6 +134,7 @@ func (m Model) helpText() string {
 	b.WriteString("\n" + m.section("Keys: details and sub-agent pages") + "\n")
 	row("↑/↓", "choose a sub-agent")
 	row("enter", "open the sub-agent's task, tool calls and result")
+	row("x", "end the session, when it's idle")
 	row("pgup/pgdn", "scroll (the mouse wheel works too)")
 	row("esc", "go back")
 

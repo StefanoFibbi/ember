@@ -249,6 +249,7 @@ The first time you start `ember`, it opens a setup screen. Move with ↑/↓, ch
 | **Logo** | Animated: the flame flickers and the word shimmers. Still: the same logo, not moving. Hidden: no logo, for more room in the header. | animated |
 | **Flame** | Show: the flame sits next to the word and follows *Logo*. Hidden: only the word "ember" shows. | show |
 | **Hide sessions idle for** | Sessions whose last activity is older than this are left out of the list (12h, 1d, 3d, 7d or never). Sessions kept warm or waiting on you always show; press `a` to show the hidden ones. | 3d |
+| **Show ended sessions** | No: sessions whose Claude Code process exited are left out of the list, like old ones; press `a` to show them. Sessions kept warm always show. Needs live status. | yes |
 | **Check for updates** | When ember starts, ask GitHub in the background whether a newer release is out. See [Updating](#updating). | on |
 
 Press `s` any time to come back here, or run `ember setup`. Sessions pick up the hooks when they start or resume.
@@ -266,12 +267,13 @@ The header shows how many sessions need you, whether the warmer and live status 
 | `o` / `ctrl+o` | switch to its tab | switch to its tab (`ctrl+o`) | |
 | `w` / `ctrl+w` | keep warm on/off | keep warm on/off (`ctrl+w`) | keep warm on/off |
 | `d` / `ctrl+d` | details | details and sub-agents (`ctrl+d`) | |
+| `x` | end an idle session | | end the session (details) |
 | `ctrl+t` | | show tool input and output | |
 | PgUp/PgDn | | scroll | scroll |
 | Esc | | clear the box, then back | back |
 | `s` / `?` | settings / help | | help (`?`) |
 | `ctrl+r` | refresh | | |
-| `a` | show or hide old sessions | | |
+| `a` | show or hide old (and ended) sessions | | |
 | `u` | update ember, when a newer version is out | | |
 | `q` | quit | quit | quit |
 
@@ -286,6 +288,8 @@ The header shows how many sessions need you, whether the warmer and live status 
 | `●` working | Claude is working |
 | `·` idle | Finished and seen, or older than a day |
 | `-` ended | The Claude Code process exited (needs live status) |
+
+Press `x` on an idle or completed session to end it: ember asks you to confirm, then quits its Claude Code process (as closing its tab would) and the row turns `-` ended. Resume it later with `claude --resume`. ember needs live status to know the session's process (it learns it the first time the session does something), and it can't end background sessions (`claude --bg`) or sessions on Windows yet.
 
 A 🔥 after the state marks a session ember is keeping warm right now: warming is on for it, the warmer is running, and the session isn't working.
 
