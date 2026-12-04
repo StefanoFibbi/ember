@@ -33,7 +33,8 @@ type reply struct {
 	sel     int          // highlighted option
 	qIdx    int          // question being answered (AskUserQuestion); len(questions) is the Submit tab
 	answers map[string]string
-	multi   map[int]bool // options ticked on a multi-select question
+	multi   map[int]bool   // options ticked on a multi-select question
+	drafts  map[int]string // text typed for a question you moved away from
 	// readonly explains why ember can only show this prompt, not answer it.
 	readonly string
 	input    textinput.Model
@@ -105,7 +106,7 @@ func (m *Model) syncPrompt() {
 		// prompt came back (ember's hook restarted, or the hook went away
 		// for a moment).
 		kept := r.answers
-		r.sel, r.qIdx, r.answers, r.multi = 0, 0, map[string]string{}, map[int]bool{}
+		r.sel, r.qIdx, r.answers, r.multi, r.drafts = 0, 0, map[string]string{}, map[int]bool{}, map[int]string{}
 		for _, q := range want.Questions() {
 			if a, ok := kept[q.Question]; ok {
 				r.answers[q.Question] = a
@@ -304,11 +305,11 @@ func (m *Model) chosenOption() int {
 		return -1
 	}
 	for i, o := range q.Options {
-		if o.Label == a {
-			return i
-		}
 		if q.MultiSelect && r.multi[i] {
 			return -1 // ticks show it
+		}
+		if !q.MultiSelect && o.Label == a {
+			return i
 		}
 	}
 	return len(q.Options)
@@ -334,7 +335,20 @@ func (m *Model) replyOptions() []replyOption {
 			i, label := i, o.Label
 			opts = append(opts, replyOption{label: label, note: o.Description, pick: func(m *Model, _ string) tea.Cmd {
 				if q.MultiSelect {
+					// Ticks count as your answer right away, so they stay
+					// when you move to another question.
 					m.reply.multi[i] = !m.reply.multi[i]
+					var picked []string
+					for j, o := range q.Options {
+						if m.reply.multi[j] {
+							picked = append(picked, o.Label)
+						}
+					}
+					if len(picked) > 0 {
+						m.reply.answers[q.Question] = strings.Join(picked, ", ")
+					} else {
+						delete(m.reply.answers, q.Question)
+					}
 					return nil
 				}
 				return m.answerQuestion(q.Question, label)
@@ -431,6 +445,16 @@ func (m *Model) gotoQuestion(i int) {
 	if i < 0 || i > len(qs) || len(qs) < 2 && i > 0 {
 		return
 	}
+	// Keep what you were typing for this question, in case you come back.
+	if r.drafts == nil {
+		r.drafts = map[int]string{}
+	}
+	if v := r.input.Value(); v != "" && r.qIdx < len(qs) {
+		r.drafts[r.qIdx] = v
+	} else {
+		delete(r.drafts, r.qIdx)
+	}
+	r.input.SetValue("")
 	r.qIdx, r.sel, r.multi = i, 0, map[int]bool{}
 	if i < len(qs) {
 		q := qs[i]
@@ -442,16 +466,22 @@ func (m *Model) gotoQuestion(i int) {
 			matched := false
 			for j, o := range q.Options {
 				if q.MultiSelect && picked[o.Label] {
+					if !matched {
+						r.sel = j
+					}
 					r.multi[j], matched = true, true
 				} else if !q.MultiSelect && o.Label == a {
 					r.sel, matched = j, true
 				}
 			}
 			if !matched {
-				r.sel = len(q.Options) // "Type something"
-				r.input.SetValue(a)
-				r.input.CursorEnd()
+				r.sel = len(q.Options) // "Type something", which shows what you wrote
 			}
+		}
+		if d, ok := r.drafts[i]; ok {
+			r.sel = len(q.Options)
+			r.input.SetValue(d)
+			r.input.CursorEnd()
 		}
 	}
 	r.input.Placeholder = m.placeholder()
@@ -520,7 +550,7 @@ func firstNonEmpty(a, b string) string {
 func (m *Model) sendAnswer(id string, a ask.Answer, said string) tea.Cmd {
 	r := m.reply
 	title := r.title
-	r.req, r.readonly, r.answers = nil, "", map[string]string{}
+	r.req, r.readonly, r.answers, r.drafts = nil, "", map[string]string{}, map[int]string{}
 	r.input.SetValue("")
 	r.input.Placeholder = m.placeholder()
 	m.setChat()

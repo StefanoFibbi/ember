@@ -153,6 +153,32 @@ func TestReplyStepsThroughQuestions(t *testing.T) {
 	}
 }
 
+// TestReplyKeepsTicksAndDrafts: ticks count as soon as you make them, and
+// text you typed waits for you, when you move between questions.
+func TestReplyKeepsTicksAndDrafts(t *testing.T) {
+	m, _ := waiting(t, "AskUserQuestion", map[string]any{"questions": []any{
+		map[string]any{"question": "Rollout?", "header": "Rollout", "options": []any{map[string]any{"label": "Latest"}, map[string]any{"label": "Draft"}}},
+		map[string]any{"question": "Platforms?", "header": "Platforms", "multiSelect": true, "options": []any{map[string]any{"label": "macOS"}, map[string]any{"label": "Windows"}, map[string]any{"label": "Linux"}}},
+	}}, nil)
+	m, _ = pressAll(m, "r", "right", "2") // tick Windows only
+	m, _ = pressAll(m, "left")
+	for _, r := range "half typed" {
+		out, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+		m = out.(Model)
+	}
+	m, _ = pressAll(m, "tab")
+	if !m.reply.multi[1] || m.reply.multi[0] || m.reply.answers["Platforms?"] != "Windows" || m.reply.sel != 1 {
+		t.Fatalf("ticks lost: multi %v answers %v sel %d", m.reply.multi, m.reply.answers, m.reply.sel)
+	}
+	if v := m.vp.View(); !strings.Contains(v, "☒ Platforms") {
+		t.Fatalf("Platforms not marked answered:\n%s", v)
+	}
+	m, _ = pressAll(m, "shift+tab")
+	if m.reply.input.Value() != "half typed" || m.reply.sel != 2 {
+		t.Fatalf("draft lost: %q sel %d", m.reply.input.Value(), m.reply.sel)
+	}
+}
+
 // TestReplyKeepsAnswersWhenThePromptComesBack: if the request goes away
 // for a moment and comes back under a new id, your answers stay.
 func TestReplyKeepsAnswersWhenThePromptComesBack(t *testing.T) {
