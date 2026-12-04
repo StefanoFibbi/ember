@@ -9,6 +9,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 
 	"github.com/StefanoFibbi/ember/internal/ask"
 	"github.com/StefanoFibbi/ember/internal/events"
@@ -176,6 +177,26 @@ func TestReplyKeepsTicksAndDrafts(t *testing.T) {
 	m, _ = pressAll(m, "shift+tab")
 	if m.reply.input.Value() != "half typed" || m.reply.sel != 2 {
 		t.Fatalf("draft lost: %q sel %d", m.reply.input.Value(), m.reply.sel)
+	}
+}
+
+// TestReplyQuestionsKeepTheirHeight: moving between questions with
+// different numbers of options doesn't move the page.
+func TestReplyQuestionsKeepTheirHeight(t *testing.T) {
+	m, _ := waiting(t, "AskUserQuestion", map[string]any{"questions": []any{
+		map[string]any{"question": "Short?", "header": "A", "options": []any{map[string]any{"label": "x"}, map[string]any{"label": "y"}}},
+		map[string]any{"question": "Long?", "header": "B", "multiSelect": true, "options": []any{
+			map[string]any{"label": "a", "description": "1"}, map[string]any{"label": "b", "description": "2"},
+			map[string]any{"label": "c", "description": "3"}, map[string]any{"label": "d", "description": "4"}}},
+	}}, nil)
+	m, _ = pressAll(m, "r")
+	h := lipgloss.Height(m.vp.View())
+	lines := m.vp.TotalLineCount()
+	for _, k := range []string{"right", "right", "left", "left"} {
+		m, _ = pressAll(m, k)
+		if m.vp.TotalLineCount() != lines || lipgloss.Height(m.vp.View()) != h {
+			t.Fatalf("after %s on tab %d: %d lines, want %d", k, m.reply.qIdx, m.vp.TotalLineCount(), lines)
+		}
 	}
 }
 

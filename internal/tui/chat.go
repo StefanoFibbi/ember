@@ -167,12 +167,38 @@ func (m *Model) setChat() {
 		b.WriteString(dim.Render("  Reading the conversation…") + "\n")
 	}
 	if p := m.promptBlock(); p != "" {
+		// Pad to the tallest question, so the page doesn't jump up and down
+		// as you move between them.
+		if n := m.promptHeight() - lipgloss.Height(p); n > 0 {
+			p += strings.Repeat("\n", n)
+		}
 		b.WriteString("\n" + m.section("Claude is waiting on you") + "\n" + p)
 	}
 	m.vp.SetContent(b.String())
 	if atBottom {
 		m.vp.GotoBottom()
 	}
+}
+
+// promptHeight is the height of the tallest tab of a multi-question
+// prompt (0 for anything else).
+func (m *Model) promptHeight() int {
+	r := m.reply
+	if r == nil || r.req == nil || r.req.Kind() != ask.Question {
+		return 0
+	}
+	qs := r.req.Questions()
+	if len(qs) < 2 {
+		return 0
+	}
+	saved := r.qIdx
+	defer func() { r.qIdx = saved }()
+	h := 0
+	for i := 0; i <= len(qs); i++ {
+		r.qIdx = i
+		h = max(h, lipgloss.Height(m.promptBlock()))
+	}
+	return h
 }
 
 // chatStatus is the line under the title: state, cache, warming, tab.
