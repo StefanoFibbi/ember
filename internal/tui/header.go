@@ -193,7 +193,7 @@ func (m Model) header() string {
 		return total <= w
 	}
 	minor := func(h hint) bool {
-		return h.key == "r" || h.key == "s" || h.key == "a" || h.key == "1-5" || h.key == "pgup/pgdn"
+		return h.key == "ctrl+r" || h.key == "s" || h.key == "a" || h.key == "1-5" || h.key == "pgup/pgdn"
 	}
 	dropHints := func(droppable func(hint) bool) {
 		for !fits() {

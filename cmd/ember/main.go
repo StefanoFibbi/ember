@@ -21,10 +21,12 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/StefanoFibbi/ember/internal/ask"
 	"github.com/StefanoFibbi/ember/internal/events"
 	"github.com/StefanoFibbi/ember/internal/hooks"
 	"github.com/StefanoFibbi/ember/internal/monitor"
 	"github.com/StefanoFibbi/ember/internal/service"
+	"github.com/StefanoFibbi/ember/internal/term"
 	"github.com/StefanoFibbi/ember/internal/transcript"
 	"github.com/StefanoFibbi/ember/internal/tui"
 	"github.com/StefanoFibbi/ember/internal/update"
@@ -130,8 +132,14 @@ func main() {
 	case "update", "upgrade", "check-update":
 		err = runUpdate(args)
 	case "hook":
+		if len(args) > 0 && args[0] == "--ember-ask" {
+			// Waits for your answer in ember's UI; prints nothing otherwise.
+			ask.Wait(events.Dir(), os.Stdin, os.Stdout)
+			return
+		}
 		// Called by Claude Code. Never fail: a hook error must not disturb a session.
-		_ = events.Record(os.Stdin)
+		ev, _ := events.RecordEvent(os.Stdin)
+		recordTerminal(ev)
 		return
 	case "version", "--version":
 		fmt.Println("ember", version)
@@ -742,4 +750,17 @@ func uninstallService() error {
 		}
 	}
 	return nil
+}
+
+// recordTerminal notes which terminal tab a session runs in, so the UI can
+// switch to it. It runs when a session starts, and once for sessions that
+// started before ember's hooks were installed.
+func recordTerminal(ev events.Event) {
+	if ev.SessionID == "" || ev.AgentID != "" {
+		return
+	}
+	if ev.HookEventName != "SessionStart" && term.Known(events.Dir(), ev.SessionID) {
+		return
+	}
+	_ = term.Save(events.Dir(), ev.SessionID, term.Capture(ev.Cwd))
 }

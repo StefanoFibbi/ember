@@ -144,3 +144,30 @@ func TestInstalledBinary(t *testing.T) {
 		}
 	}
 }
+
+func TestAskHookInstalledAndRepaired(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	if _, err := Install(path, "/usr/local/bin/ember"); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(path)
+	if !strings.Contains(string(raw), "hook --ember-ask") || !Installed(path) {
+		t.Fatalf("ask hook missing:\n%s", raw)
+	}
+	if got := InstalledBinary(path); got != "/usr/local/bin/ember" {
+		t.Errorf("InstalledBinary = %q", got)
+	}
+	// An older ember's hooks: everything but the ask hook.
+	old := strings.Replace(string(raw), `"/usr/local/bin/ember hook --ember-ask"`, `"other"`, 1)
+	_ = os.WriteFile(path, []byte(old), 0o600)
+	if Installed(path) || !Present(path) {
+		t.Error("old hooks should count as present but not installed")
+	}
+	if _, err := Uninstall(path); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ = os.ReadFile(path)
+	if strings.Contains(string(raw), "--ember") {
+		t.Errorf("uninstall left ember hooks:\n%s", raw)
+	}
+}

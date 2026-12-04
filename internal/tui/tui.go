@@ -12,7 +12,10 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
+	"github.com/StefanoFibbi/ember/internal/ask"
+	"github.com/StefanoFibbi/ember/internal/events"
 	"github.com/StefanoFibbi/ember/internal/monitor"
+	"github.com/StefanoFibbi/ember/internal/term"
 	"github.com/StefanoFibbi/ember/internal/transcript"
 	"github.com/StefanoFibbi/ember/internal/warm"
 )
@@ -27,6 +30,7 @@ const (
 	agentView
 	settingsView
 	helpView
+	convView // a session's chat: its conversation, what it asks, a box to reply
 )
 
 // Model is the bubbletea model.
@@ -67,6 +71,9 @@ type Model struct {
 	open        string // session id shown in detail views
 	agentIdx    int
 	vp          viewport.Model
+	conv        *conv                    // the conversation page, once opened
+	reply       *reply                   // the chat page's prompt and text box, while open
+	asks        map[string][]ask.Request // prompts ember can answer, by session
 	width       int
 	height      int
 	lastScan    time.Time
@@ -87,6 +94,7 @@ func (m Model) Setup() Model {
 }
 
 type scanMsg struct {
+	asks     []ask.Request
 	sessions []*monitor.Session
 	warm     map[string]warm.Entry
 	warmer   bool
@@ -107,7 +115,7 @@ func (m Model) scan() tea.Cmd {
 	return func() tea.Msg {
 		s, err := m.mon.Scan()
 		w, _ := m.store.Load()
-		return scanMsg{sessions: s, warm: w, warmer: warm.Running(), err: err}
+		return scanMsg{sessions: s, warm: w, warmer: warm.Running(), err: err, asks: ask.List(events.Dir())}
 	}
 }
 
@@ -145,10 +153,26 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
-		m.vp.Width, m.vp.Height = msg.Width, max(3, msg.Height-headerHeight-1)
+		m.vp.Width, m.vp.Height = msg.Width, max(3, msg.Height-headerHeight-2)
+		if m.reply != nil {
+			m.reply.input.Width = max(20, msg.Width-6)
+		}
 		m.refreshDetail(false)
+		if m.view == convView {
+			return m, m.loadConversation(false)
+		}
+	case convMsg:
+		m.gotConversation(msg)
+	case jumpMsg:
+		m.flash = msg.text
+		return m, m.scan()
 	case tickMsg:
+		// Tells ember's hook that you can answer prompts here.
+		ask.Heartbeat(events.Dir())
 		return m, tea.Batch(m.scan(), tick())
+	case sentMsg:
+		m.flash = msg.text
+		return m, m.scan()
 	case updateMsg:
 		if !m.cfg.NoUpdateCheck {
 			m.update = UpdateInfo(msg)
@@ -167,8 +191,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.all, m.err, m.lastScan = msg.sessions, msg.err, time.Now()
 		m.warmList, m.warmer = msg.warm, msg.warmer
 		m.cfg, _ = warm.LoadConfig()
+		m.asks = map[string][]ask.Request{}
+		for _, a := range msg.asks {
+			m.asks[a.SessionID] = append(m.asks[a.SessionID], a)
+		}
 		m.filter(time.Now())
 		m.refreshDetail(false)
+		if m.view == convView {
+			m.syncPrompt()
+			return m, m.loadConversation(false)
+		}
 	case tea.KeyMsg:
 		return m.key(msg)
 	case tea.MouseMsg:
@@ -196,6 +228,14 @@ func (m Model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, cmd
 		}
 		return m, nil
+	}
+	if m.picking != "" {
+		return m.pickKey(k)
+	}
+	// The chat page takes every key first: its text box must be able to
+	// type "?", "q" and the other shortcut letters.
+	if m.view == convView && m.reply != nil {
+		return m.chatKey(k)
 	}
 	if k.String() == "?" && m.picking == "" {
 		m.helpFrom = m.view
@@ -229,31 +269,21 @@ func (m Model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.confirmUpdate = true
 		}
 		return m, nil
-	case "r":
+	case "ctrl+r":
 		return m, m.scan()
 	case "s":
 		m.openSettings(false)
 		return m, nil
-	case "w":
-		var s *monitor.Session
+	case "o":
 		if m.view == listView {
-			s = m.current()
-		} else {
-			s = m.session()
+			return m, m.jump(m.current())
 		}
-		if s != nil {
-			if e, ok := m.warmList[s.ID]; ok && e.Active() {
-				_ = m.store.Disable(s.ID)
-				m.flash = "Stopped warming " + clip(s.Title, 40)
-				return m, m.scan()
-			}
-			if msg := coldReason(m, s, time.Now()); msg != "" {
-				m.flash = msg
-				return m, nil
-			}
-			m.picking, m.flash, m.pickIdx = s.ID, "", defaultPick(time.Duration(m.cfg.MaxWarm))
-			m.refreshDetail(false)
+		return m, m.jump(m.session())
+	case "w":
+		if m.view == listView {
+			return m, m.toggleWarm(m.current())
 		}
+		return m, m.toggleWarm(m.session())
 	}
 	switch m.view {
 	case listView:
@@ -282,9 +312,11 @@ func (m Model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 			} else {
 				m.flash = ""
 			}
-		case "enter", "right", "l":
+		case "enter", "right", "l", "c", "r":
+			return m, m.openChat(m.current())
+		case "d":
 			if s := m.current(); s != nil {
-				m.open, m.view, m.agentIdx = s.ID, sessionView, 0
+				m.open, m.view, m.agentIdx, m.reply = s.ID, sessionView, 0, nil
 				_ = monitor.MarkSeen(s.ID)
 				m.refreshDetail(true)
 			}
@@ -292,6 +324,10 @@ func (m Model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case sessionView:
 		switch k.String() {
 		case "esc", "left", "h", "backspace":
+			if m.reply != nil {
+				// Opened from the chat page: go back there.
+				return m, m.openChat(m.session())
+			}
 			m.view = listView
 			return m, m.scan()
 		case "up", "k":
@@ -304,6 +340,8 @@ func (m Model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.agentIdx++
 				m.refreshDetail(false)
 			}
+		case "c", "r":
+			return m, m.openChat(m.session())
 		case "enter", "right", "l":
 			if s := m.session(); s != nil && len(s.Subagents) > 0 {
 				m.view = agentView
@@ -479,7 +517,7 @@ func hideLabel(d time.Duration) string {
 }
 
 func (m *Model) refreshDetail(top bool) {
-	if m.view == listView || m.view == settingsView || m.view == helpView {
+	if m.view == listView || m.view == settingsView || m.view == helpView || m.view == convView {
 		return
 	}
 	s := m.session()
@@ -542,6 +580,8 @@ func (m Model) View() string {
 		return head + m.fit(m.settingsView(), "")
 	case helpView:
 		return head + m.fit(m.vp.View(), "")
+	case convView:
+		return head + m.fit(m.vp.View(), m.chatFooter())
 	case sessionView, agentView:
 		foot := ""
 		if m.picking != "" {
@@ -672,6 +712,9 @@ func (m Model) sessionDetail(s *monitor.Session) string {
 	kv("Active", monitor.Ago(now, s.LastActive())+" ago")
 	kv("Cache", m.cacheLong(s, now))
 	kv("Kept warm", m.warmLong(s, now))
+	if in, ok := term.Load(events.Dir(), s.ID); ok && in.Where() != "" {
+		kv("Runs in", in.Where())
+	}
 	kv("Resume", "cd "+shellPath(s.Project)+" && claude --resume "+s.ID)
 
 	if c.LastPrompt != "" {
@@ -679,6 +722,9 @@ func (m Model) sessionDetail(s *monitor.Session) string {
 	}
 	if c.LastText != "" {
 		b.WriteString("\n" + m.section("Claude's last message") + "\n" + markdown(c.LastText, m.width) + "\n")
+	}
+	if n := len(m.asks[s.ID]); n > 0 {
+		b.WriteString("\n" + stateStyle(monitor.NeedsApproval).Render(fmt.Sprintf("Claude is waiting on you: press r to answer here (%d waiting)", n)) + "\n")
 	}
 	if len(c.Pending) > 0 {
 		b.WriteString("\n" + m.section("Waiting on") + "\n")
@@ -996,4 +1042,23 @@ func (m Model) section(title string) string {
 		rule = 0
 	}
 	return heading.Render(title) + " " + dim.Render(strings.Repeat("─", rule))
+}
+
+// toggleWarm stops warming s, or opens the picker to choose how long.
+func (m *Model) toggleWarm(s *monitor.Session) tea.Cmd {
+	if s == nil {
+		return nil
+	}
+	if e, ok := m.warmList[s.ID]; ok && e.Active() {
+		_ = m.store.Disable(s.ID)
+		m.flash = "Stopped warming " + clip(s.Title, 40)
+		return m.scan()
+	}
+	if msg := coldReason(*m, s, time.Now()); msg != "" {
+		m.flash = msg
+		return nil
+	}
+	m.picking, m.flash, m.pickIdx = s.ID, "", defaultPick(time.Duration(m.cfg.MaxWarm))
+	m.refreshDetail(false)
+	return nil
 }

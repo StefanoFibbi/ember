@@ -196,7 +196,19 @@ func classify(s *Session, seenAt time.Time, now time.Time, completedFor time.Dur
 	if ev := s.Event; ev != nil && !ev.At.Before(c.LastActive.Add(-2*time.Second)) {
 		switch ev.HookEventName {
 		case "PermissionRequest":
-			state, detail = NeedsApproval, permissionDetail(c, ev)
+			switch ev.ToolName {
+			case "AskUserQuestion", "ExitPlanMode":
+				// Questions and plans reach hooks as permission requests too.
+				state = NeedsAnswer
+				if n := len(c.Pending); n > 0 {
+					detail = c.Pending[n-1].Summary
+				}
+				if ev.ToolName == "ExitPlanMode" {
+					detail = "approve the plan?"
+				}
+			default:
+				state, detail = NeedsApproval, permissionDetail(c, ev)
+			}
 		case "Notification":
 			switch ev.NotificationType {
 			case "permission_prompt":
