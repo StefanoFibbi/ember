@@ -94,12 +94,59 @@ func TestReplyAnswersQuestions(t *testing.T) {
 	if m.reply == nil || m.reply.qIdx != 1 {
 		t.Fatal("did not move to the second question")
 	}
-	m, _ = pressAll(m, "1", "2") // tick both
-	_, cmd := m.Update(key("4")) // Submit
+	m, _ = pressAll(m, "1", "2", "4") // tick both, Done
+	if m.reply.qIdx != 2 || !strings.Contains(m.vp.View(), "Review your answers") {
+		t.Fatalf("did not move to the Submit tab:\n%s", m.vp.View())
+	}
+	_, cmd := m.Update(key("enter")) // Submit answers
 	a := answered(t, cmd)
 	got, _ := a.UpdatedInput["answers"].(map[string]any)
 	if !a.Allow || got["Which DB?"] != "SQLite" || got["Which ORM?"] != "sqlc, gorm" || a.UpdatedInput["questions"] == nil {
 		t.Errorf("answer = %+v", a)
+	}
+}
+
+func TestReplyStepsThroughQuestions(t *testing.T) {
+	m, _ := waiting(t, "AskUserQuestion", map[string]any{"questions": []any{
+		map[string]any{"question": "Which DB?", "header": "DB", "options": []any{map[string]any{"label": "Postgres"}, map[string]any{"label": "SQLite"}}},
+		map[string]any{"question": "Which cache?", "header": "Cache", "options": []any{map[string]any{"label": "Redis"}, map[string]any{"label": "None"}}},
+	}}, nil)
+	m, _ = pressAll(m, "r")
+	if v := m.vp.View(); !strings.Contains(v, "DB") || !strings.Contains(v, "Submit") {
+		t.Fatalf("no question tabs:\n%s", v)
+	}
+	// Skip ahead to the Submit tab: it won't send with answers missing.
+	m, _ = pressAll(m, "right", "right")
+	if m.reply.qIdx != 2 {
+		t.Fatalf("qIdx = %d, want the Submit tab", m.reply.qIdx)
+	}
+	m, cmd := pressAll(m, "enter")
+	if cmd != nil || m.reply.qIdx != 0 || !strings.Contains(m.flash, "nswer") {
+		t.Fatalf("submitted with answers missing: qIdx %d flash %q", m.reply.qIdx, m.flash)
+	}
+	// Answer both, then go back and change the first.
+	m, _ = pressAll(m, "1", "2")
+	if m.reply.qIdx != 2 {
+		t.Fatalf("qIdx = %d after answering both", m.reply.qIdx)
+	}
+	m, _ = pressAll(m, "left", "left")
+	if m.reply.qIdx != 0 || m.reply.sel != 0 {
+		t.Fatalf("back on the first question: qIdx %d sel %d", m.reply.qIdx, m.reply.sel)
+	}
+	m, _ = pressAll(m, "2") // SQLite instead; the next unanswered is none, so Submit
+	if m.reply.qIdx != 2 {
+		t.Fatalf("qIdx = %d after re-answering", m.reply.qIdx)
+	}
+	// Going back shows the earlier answer picked; tab moves on again.
+	m, _ = pressAll(m, "shift+tab")
+	if m.reply.qIdx != 1 || m.reply.sel != 1 {
+		t.Fatalf("second question: qIdx %d sel %d", m.reply.qIdx, m.reply.sel)
+	}
+	_, cmd = pressAll(m, "tab", "enter")
+	a := answered(t, cmd)
+	got, _ := a.UpdatedInput["answers"].(map[string]any)
+	if got["Which DB?"] != "SQLite" || got["Which cache?"] != "None" {
+		t.Errorf("answers = %v", got)
 	}
 }
 
@@ -148,6 +195,23 @@ func TestReplyShot(t *testing.T) {
 			map[string]any{"question": "Which cookie setting should I use?", "header": "Cookie", "options": []any{
 				map[string]any{"label": "SameSite=Lax", "description": "Works with the redirect; still blocks most cross-site requests"},
 				map[string]any{"label": "SameSite=None; Secure", "description": "Sent everywhere, needs HTTPS"}}}}}, nil)
+	case "questions", "review":
+		m, _ = waiting(t, "AskUserQuestion", map[string]any{"questions": []any{
+			map[string]any{"question": "Which cookie setting should I use?", "header": "Cookie", "options": []any{
+				map[string]any{"label": "SameSite=Lax", "description": "Works with the redirect; still blocks most cross-site requests"},
+				map[string]any{"label": "SameSite=None; Secure", "description": "Sent everywhere, needs HTTPS"}}},
+			map[string]any{"question": "Which browsers should the test cover?", "header": "Browsers", "multiSelect": true, "options": []any{
+				map[string]any{"label": "Safari"}, map[string]any{"label": "Chrome"}, map[string]any{"label": "Firefox"}}},
+			map[string]any{"question": "Ship it behind a flag?", "header": "Rollout", "options": []any{
+				map[string]any{"label": "Yes, a flag"}, map[string]any{"label": "No, ship it"}}}}}, nil)
+		m, _ = pressAll(m, "r", "1", "1")
+		if os.Getenv("EMBER_SHOT_KIND") == "review" {
+			m, _ = pressAll(m, "5", "right")
+		}
+		if err := os.WriteFile(out, []byte(m.View()), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return
 	default:
 		sugg := []map[string]any{{"type": "addRules", "behavior": "allow", "destination": "localSettings", "rules": []any{map[string]any{"toolName": "Bash", "ruleContent": "go test ./auth/..."}}}}
 		m, _ = waiting(t, "Bash", map[string]any{"command": "go test ./auth/...", "description": "Run the auth tests"}, sugg)

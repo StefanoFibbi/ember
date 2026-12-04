@@ -260,6 +260,7 @@ The header shows how many sessions need you, whether the warmer and live status 
 | --- | --- | --- | --- |
 | ↑/↓ or j/k | move | choose an answer, or scroll | pick a sub-agent |
 | Enter | open the chat | send what you typed, or the chosen answer | open the sub-agent |
+| ←/→ or Tab | | move between Claude's questions and Submit | |
 | typing | | your reply | |
 | `o` / `ctrl+o` | switch to its tab | switch to its tab (`ctrl+o`) | |
 | `w` / `ctrl+w` | keep warm on/off | keep warm on/off (`ctrl+w`) | keep warm on/off |
@@ -525,7 +526,7 @@ Your terminal's font or line spacing may draw block characters with gaps. Set *L
 Press Enter on a session to open its chat: the whole conversation, and at the bottom a box to type in.
 
 - **When Claude has finished**, type your next prompt and press Enter. ember types it into the session's tab and presses Return. In a terminal ember can't type into, it sends the prompt to the session's inbox instead (Claude Code 2.1.224 or later), where Claude reads it as a message from another session.
-- **When Claude asks something**, the question, plan or tool call shows under the conversation with its options. Pick one with ↑/↓ and Enter, or its number, or just type to answer in your own words: a custom answer to a question, what Claude should do instead of a tool call, or what to change in a plan.
+- **When Claude asks something**, the question, plan or tool call shows under the conversation with its options. Pick one with ↑/↓ and Enter, or its number, or just type to answer in your own words: a custom answer to a question, what Claude should do instead of a tool call, or what to change in a plan. When Claude asks several questions at once, a tab bar shows them like Claude Code does: ←/→ (or Tab) moves between them, you can go back and change an answer, and the last tab reviews your answers before you submit them.
 
 ember can answer prompts that appear while it is open: its hook only waits while ember's window is open, and stops waiting as soon as you answer in the terminal. Press `ctrl+o` to switch to the session's tab instead.
 

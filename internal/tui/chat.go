@@ -8,6 +8,7 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/StefanoFibbi/ember/internal/ask"
 	"github.com/StefanoFibbi/ember/internal/events"
@@ -30,7 +31,7 @@ type reply struct {
 	title   string
 	req     *ask.Request // what Claude is asking; nil when nothing
 	sel     int          // highlighted option
-	qIdx    int          // question being answered (AskUserQuestion)
+	qIdx    int          // question being answered (AskUserQuestion); len(questions) is the Submit tab
 	answers map[string]string
 	multi   map[int]bool // options ticked on a multi-select question
 	// readonly explains why ember can only show this prompt, not answer it.
@@ -124,6 +125,9 @@ func (m *Model) placeholder() string {
 	}
 	switch r.req.Kind() {
 	case ask.Question:
+		if r.qIdx >= len(r.req.Questions()) {
+			return "Press enter to send your answers"
+		}
 		return "…or type your own answer"
 	case ask.Plan:
 		return "…or type what to change, to keep planning"
@@ -196,17 +200,27 @@ func (m *Model) promptBlock() string {
 	switch req.Kind() {
 	case ask.Question:
 		qs := req.Questions()
-		if r.qIdx < len(qs) {
+		if len(qs) > 1 {
+			b.WriteString(m.questionTabs(qs, w) + "\n\n")
+		}
+		switch {
+		case r.qIdx < len(qs):
 			q := qs[r.qIdx]
-			count := ""
-			if len(qs) > 1 {
-				count = fmt.Sprintf(" (%d of %d)", r.qIdx+1, len(qs))
-			}
-			b.WriteString(stateStyle(monitor.NeedsAnswer).Render("? "+who+" asks"+count) + "  " + dim.Render(q.Header) + "\n")
+			b.WriteString(stateStyle(monitor.NeedsAnswer).Render("? "+who+" asks") + "  " + dim.Render(q.Header) + "\n")
 			b.WriteString(markdown(q.Question, w) + "\n\n")
 			if q.MultiSelect {
-				b.WriteString(dim.Render("  Pick any number: space or enter ticks an option, then choose Submit.") + "\n")
+				b.WriteString(dim.Render("  Pick any number: space or enter ticks an option, then choose Done.") + "\n")
 			}
+		default:
+			b.WriteString(stateStyle(monitor.NeedsAnswer).Render("? Review your answers") + "\n\n")
+			for _, q := range qs {
+				a, ok := r.answers[q.Question]
+				if !ok {
+					a = warnSt.Render("not answered yet")
+				}
+				b.WriteString("  " + bold.Render(firstNonEmpty(q.Header, transcript.FirstLine(q.Question, 40))) + "  " + a + "\n")
+			}
+			b.WriteString("\n")
 		}
 	case ask.Plan:
 		b.WriteString(stateStyle(monitor.NeedsAnswer).Render("? "+who+" has a plan, and asks whether to go ahead") + "\n")
@@ -259,7 +273,7 @@ func (m *Model) replyOptions() []replyOption {
 	case ask.Question:
 		qs := req.Questions()
 		if r.qIdx >= len(qs) {
-			return nil
+			return []replyOption{{label: "Submit answers", pick: func(m *Model, _ string) tea.Cmd { return m.submitAnswers() }}}
 		}
 		q := qs[r.qIdx]
 		var opts []replyOption
@@ -277,7 +291,7 @@ func (m *Model) replyOptions() []replyOption {
 			return m.answerQuestion(q.Question, typed)
 		}})
 		if q.MultiSelect {
-			opts = append(opts, replyOption{label: "Submit the ticked options", pick: func(m *Model, _ string) tea.Cmd {
+			opts = append(opts, replyOption{label: "Done", note: "answer with the ticked options", pick: func(m *Model, _ string) tea.Cmd {
 				var picked []string
 				for i, o := range q.Options {
 					if m.reply.multi[i] {
@@ -329,8 +343,9 @@ func (m *Model) replyOptions() []replyOption {
 	return opts
 }
 
-// answerQuestion records the answer to the current question and sends
-// them all after the last one.
+// answerQuestion records the answer to the current question. With one
+// question it is sent at once; with several, it moves on to the next one
+// without an answer, or to the Submit tab once all have one.
 func (m *Model) answerQuestion(question, answer string) tea.Cmd {
 	r := m.reply
 	if strings.TrimSpace(answer) == "" {
@@ -340,11 +355,66 @@ func (m *Model) answerQuestion(question, answer string) tea.Cmd {
 	r.answers[question] = answer
 	r.input.SetValue("")
 	qs := r.req.Questions()
-	if r.qIdx+1 < len(qs) {
-		r.qIdx++
-		r.sel, r.multi = 0, map[int]bool{}
-		m.setChat()
-		return nil
+	if len(qs) == 1 {
+		return m.submitAnswers()
+	}
+	next := len(qs) // the Submit tab
+	for i := 1; i <= len(qs); i++ {
+		j := (r.qIdx + i) % len(qs)
+		if _, ok := r.answers[qs[j].Question]; !ok {
+			next = j
+			break
+		}
+	}
+	m.gotoQuestion(next)
+	return nil
+}
+
+// gotoQuestion shows question i (len(questions) is the Submit tab), with
+// its earlier answer, if any, selected.
+func (m *Model) gotoQuestion(i int) {
+	r := m.reply
+	qs := r.req.Questions()
+	if i < 0 || i > len(qs) || len(qs) < 2 && i > 0 {
+		return
+	}
+	r.qIdx, r.sel, r.multi = i, 0, map[int]bool{}
+	if i < len(qs) {
+		q := qs[i]
+		if a, ok := r.answers[q.Question]; ok {
+			picked := map[string]bool{}
+			for _, p := range strings.Split(a, ", ") {
+				picked[p] = true
+			}
+			matched := false
+			for j, o := range q.Options {
+				if q.MultiSelect && picked[o.Label] {
+					r.multi[j], matched = true, true
+				} else if !q.MultiSelect && o.Label == a {
+					r.sel, matched = j, true
+				}
+			}
+			if !matched {
+				r.sel = len(q.Options) // "Type something"
+				r.input.SetValue(a)
+				r.input.CursorEnd()
+			}
+		}
+	}
+	r.input.Placeholder = m.placeholder()
+	m.setChat()
+}
+
+// submitAnswers sends every answer, once each question has one.
+func (m *Model) submitAnswers() tea.Cmd {
+	r := m.reply
+	qs := r.req.Questions()
+	for i, q := range qs {
+		if _, ok := r.answers[q.Question]; !ok {
+			m.flash = "Answer every question first: " + firstNonEmpty(q.Header, transcript.FirstLine(q.Question, 40)) + " has no answer yet."
+			m.gotoQuestion(i)
+			return nil
+		}
 	}
 	in := map[string]any{}
 	for k, v := range r.req.Input {
@@ -355,7 +425,38 @@ func (m *Model) answerQuestion(question, answer string) tea.Cmd {
 		answers[k] = v
 	}
 	in["answers"] = answers
-	return m.sendAnswer(r.req.ID, ask.Answer{Allow: true, UpdatedInput: in}, "answered Claude's question")
+	return m.sendAnswer(r.req.ID, ask.Answer{Allow: true, UpdatedInput: in}, "answered Claude's question"+plural(len(qs)))
+}
+
+// questionTabs is the row of questions above the current one, like Claude
+// Code's: ☐ unanswered, ☒ answered, the current one highlighted.
+func (m *Model) questionTabs(qs []ask.QuestionItem, width int) string {
+	r := m.reply
+	var parts []string
+	for i, q := range qs {
+		box := "☐ "
+		if _, ok := r.answers[q.Question]; ok {
+			box = "☒ "
+		}
+		label := box + clip(firstNonEmpty(q.Header, transcript.FirstLine(q.Question, 20)), 20)
+		if i == r.qIdx {
+			label = selected.Render(" " + label + " ")
+		}
+		parts = append(parts, label)
+	}
+	submit := "✔ Submit"
+	if r.qIdx == len(qs) {
+		submit = selected.Render(" " + submit + " ")
+	}
+	parts = append(parts, submit)
+	return ansi.Truncate(dim.Render("← ")+strings.Join(parts, "  ")+dim.Render(" →"), max(20, width-1), "…")
+}
+
+func firstNonEmpty(a, b string) string {
+	if strings.TrimSpace(a) != "" {
+		return a
+	}
+	return b
 }
 
 func (m *Model) sendAnswer(id string, a ask.Answer, said string) tea.Cmd {
@@ -475,6 +576,15 @@ func (m Model) chatKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 		}
 		return m, nil
+	case "left", "right", "tab", "shift+tab":
+		if r.req != nil && r.req.Kind() == ask.Question && len(r.req.Questions()) > 1 && (text == "" || key == "tab" || key == "shift+tab") {
+			if key == "left" || key == "shift+tab" {
+				m.gotoQuestion(r.qIdx - 1)
+			} else {
+				m.gotoQuestion(r.qIdx + 1)
+			}
+			return m, nil
+		}
 	case "up", "down":
 		if len(opts) > 0 && r.readonly == "" {
 			if key == "up" && r.sel > 0 {

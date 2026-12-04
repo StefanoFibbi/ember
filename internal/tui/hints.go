@@ -6,6 +6,7 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 
+	"github.com/StefanoFibbi/ember/internal/ask"
 	"github.com/StefanoFibbi/ember/internal/monitor"
 )
 
@@ -70,6 +71,9 @@ func (m Model) hints() []hint {
 		h := []hint{{"type", "reply"}}
 		if m.reply != nil && m.reply.req != nil {
 			h = append(h, hint{"↑/↓ 1-9", "choose"}, hint{"enter", "send"})
+			if m.reply.req.Kind() == ask.Question && len(m.reply.req.Questions()) > 1 {
+				h = append(h, hint{"←/→ tab", "questions"})
+			}
 		} else {
 			h = append(h, hint{"enter", "send"}, hint{"↑/↓", "scroll"})
 		}
@@ -113,6 +117,7 @@ func (m Model) helpText() string {
 	b.WriteString("\n" + m.section("Keys: chat") + "\n")
 	row("type", "your next prompt; enter sends it (ember types it into the session's tab)")
 	row("↑/↓ 1-9", "when Claude asks something, choose an answer; enter sends it")
+	row("←/→ tab", "when Claude asks several questions, move between them and the Submit tab")
 	row("type", "…or answer in your own words: a custom answer, what to do instead, or plan feedback")
 	row("", "Claude's own prompt stays in the terminal too: whichever you answer first wins")
 	row("pgup/pgdn", "scroll the conversation (the mouse wheel works too); ↑/↓ scroll when nothing is asked")
