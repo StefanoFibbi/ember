@@ -153,6 +153,22 @@ func TestReplyStepsThroughQuestions(t *testing.T) {
 	}
 }
 
+// TestReplyKeepsAnswersWhenThePromptComesBack: if the request goes away
+// for a moment and comes back under a new id, your answers stay.
+func TestReplyKeepsAnswersWhenThePromptComesBack(t *testing.T) {
+	m, req := waiting(t, "AskUserQuestion", map[string]any{"questions": []any{
+		map[string]any{"question": "Which DB?", "header": "DB", "options": []any{map[string]any{"label": "Postgres"}, map[string]any{"label": "SQLite"}}},
+		map[string]any{"question": "Which cache?", "header": "Cache", "options": []any{map[string]any{"label": "Redis"}, map[string]any{"label": "None"}}},
+	}}, nil)
+	m, _ = pressAll(m, "r", "2")
+	req.ID = "r2"
+	out, _ := m.Update(scanMsg{sessions: m.all, asks: []ask.Request{req}, warm: map[string]warm.Entry{}})
+	m = out.(Model)
+	if m.reply.req == nil || m.reply.req.ID != "r2" || m.reply.answers["Which DB?"] != "SQLite" {
+		t.Fatalf("answers lost: %+v", m.reply.answers)
+	}
+}
+
 func TestReplyAcceptsAPlan(t *testing.T) {
 	m, _ := waiting(t, "ExitPlanMode", map[string]any{"plan": "## Plan\n1. Do it"}, nil)
 	m, cmd := pressAll(m, "r", "1")

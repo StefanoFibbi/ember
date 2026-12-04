@@ -101,7 +101,19 @@ func (m *Model) syncPrompt() {
 		r.req = nil
 	case want != nil && (r.req == nil || r.req.ID != want.ID):
 		r.req = want
+		// Answers you gave to the same questions carry over, in case the
+		// prompt came back (ember's hook restarted, or the hook went away
+		// for a moment).
+		kept := r.answers
 		r.sel, r.qIdx, r.answers, r.multi = 0, 0, map[string]string{}, map[int]bool{}
+		for _, q := range want.Questions() {
+			if a, ok := kept[q.Question]; ok {
+				r.answers[q.Question] = a
+			}
+		}
+		if len(r.answers) > 0 {
+			m.gotoQuestion(0)
+		}
 	}
 	r.readonly = readonly
 	if r.req == nil {
@@ -508,7 +520,7 @@ func firstNonEmpty(a, b string) string {
 func (m *Model) sendAnswer(id string, a ask.Answer, said string) tea.Cmd {
 	r := m.reply
 	title := r.title
-	r.req, r.readonly = nil, ""
+	r.req, r.readonly, r.answers = nil, "", map[string]string{}
 	r.input.SetValue("")
 	r.input.Placeholder = m.placeholder()
 	m.setChat()
