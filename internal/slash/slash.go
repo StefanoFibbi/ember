@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -46,9 +47,13 @@ func Hook(r io.Reader, w io.Writer) {
 	}
 	args, ok := events.SlashArgs(in.Prompt)
 	if !ok {
+		if strings.HasPrefix(strings.TrimSpace(in.Prompt), events.SlashCommand) {
+			Log("hook", in.SessionID, in.Prompt, "not the /ember command")
+		}
 		return
 	}
 	msg := Run(in.SessionID, in.TranscriptPath, args, time.Now())
+	Log("hook", in.SessionID, in.Prompt, msg)
 	// "block" drops the prompt and shows the reason to you alone. The
 	// other way to stop it, "continue": false, leaves the command and the
 	// answer in the conversation for Claude to read on the next turn.
@@ -148,6 +153,32 @@ func conversation(id, path string) *transcript.Conversation {
 		}
 	}
 	return nil
+}
+
+// LogPath is where the /ember command notes what it received and
+// answered, so a command that does the wrong thing can be traced.
+func LogPath() string { return filepath.Join(events.Dir(), "slash.log") }
+
+// Log appends one line to LogPath. via is "hook" or "command" (the
+// fallback that has Claude run ember slash).
+func Log(via, sessionID, input, answer string) {
+	b, err := json.Marshal(map[string]any{
+		"at": time.Now().UTC(), "via": via, "session_id": sessionID, "input": input, "answer": answer,
+	})
+	if err != nil {
+		return
+	}
+	p := LogPath()
+	if fi, err := os.Stat(p); err == nil && fi.Size() > 256<<10 {
+		_ = os.Rename(p, p+".1")
+	}
+	_ = os.MkdirAll(filepath.Dir(p), 0o700)
+	f, err := os.OpenFile(p, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	_, _ = f.Write(append(b, '\n'))
 }
 
 // clock formats a time of day, with the weekday when it isn't today.

@@ -160,7 +160,10 @@ func main() {
 			err = fmt.Errorf("usage: ember slash <session-id> [1h | off | status]")
 			break
 		}
-		fmt.Println(slash.Run(args[0], "", strings.Join(args[1:], " "), time.Now()))
+		in := strings.Join(args[1:], " ")
+		msg := slash.Run(args[0], "", in, time.Now())
+		slash.Log("command", args[0], in, msg)
+		fmt.Println(msg)
 	case "version", "--version":
 		fmt.Println("ember", version)
 	case "help", "-h", "--help":
