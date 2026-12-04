@@ -12,18 +12,33 @@ import (
 
 const permInput = `{"session_id":"s1","hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"rm -rf build"}}`
 
-func TestWaitGivesUpWithoutUI(t *testing.T) {
+// TestWaitWaitsWithoutUI: a prompt that appears while ember is closed can
+// be answered once ember opens.
+func TestWaitWaitsWithoutUI(t *testing.T) {
 	dir := t.TempDir()
+	poll = 10 * time.Millisecond
 	var out bytes.Buffer
 	done := make(chan struct{})
 	go func() { Wait(dir, strings.NewReader(permInput), &out); close(done) }()
+	var reqs []Request
+	for i := 0; i < 100 && len(reqs) == 0; i++ {
+		time.Sleep(10 * time.Millisecond)
+		reqs = List(dir)
+	}
+	if len(reqs) != 1 {
+		t.Fatal("hook didn't wait while ember was closed")
+	}
+	Heartbeat(dir) // ember opens
+	if err := Reply(dir, reqs[0].ID, Answer{Allow: true}); err != nil {
+		t.Fatal(err)
+	}
 	select {
 	case <-done:
 	case <-time.After(2 * time.Second):
-		t.Fatal("hook waited although ember's UI is closed")
+		t.Fatal("hook did not return after the answer")
 	}
-	if out.Len() != 0 || len(List(dir)) != 0 {
-		t.Errorf("out=%q, requests=%d; want nothing", out.String(), len(List(dir)))
+	if !strings.Contains(out.String(), `"allow"`) {
+		t.Errorf("out = %q", out.String())
 	}
 }
 

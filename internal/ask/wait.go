@@ -19,8 +19,11 @@ var poll = 200 * time.Millisecond
 
 // Wait runs ember's PermissionRequest hook: it reads the request from in,
 // waits for an answer from ember's UI and writes the decision to out. It
-// writes nothing (so the terminal prompt decides) when the UI isn't open,
-// when the prompt is answered in the terminal, or when anything goes wrong.
+// waits even while ember is closed, so you can open ember later and answer
+// there; Claude Code shows its own prompt in the terminal meanwhile, so the
+// wait never holds the session up. It writes nothing (so the terminal
+// prompt decides) when the prompt is answered in the terminal, when the
+// session ends, or when anything goes wrong.
 func Wait(stateDir string, in io.Reader, out io.Writer) {
 	raw, err := io.ReadAll(io.LimitReader(in, 4<<20))
 	if err != nil {
@@ -28,10 +31,6 @@ func Wait(stateDir string, in io.Reader, out io.Writer) {
 	}
 	var r Request
 	if json.Unmarshal(raw, &r) != nil || r.SessionID == "" || r.Tool == "" {
-		return
-	}
-	if !UIOpen(stateDir) {
-		logHook(stateDir, r, "ember closed")
 		return
 	}
 	outcome := "gave up"
@@ -59,10 +58,6 @@ func Wait(stateDir string, in io.Reader, out io.Writer) {
 		}
 		if time.Since(lastCheck) >= time.Second {
 			lastCheck = time.Now()
-			if !UIOpen(stateDir) {
-				outcome = "ember closed while waiting"
-				return
-			}
 			if os.Getppid() == 1 {
 				outcome = "session gone"
 				return
@@ -75,7 +70,12 @@ func Wait(stateDir string, in io.Reader, out io.Writer) {
 				}
 			}
 		}
-		time.Sleep(poll)
+		// Look less often while ember is closed: nobody can answer quickly.
+		if UIOpen(stateDir) {
+			time.Sleep(poll)
+		} else {
+			time.Sleep(10 * poll)
+		}
 	}
 }
 

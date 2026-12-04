@@ -6,8 +6,10 @@
 // ~/.ember/asks/<id>.json and waits; ember's UI shows it, and writes your
 // answer to <id>.answer.json, which the hook prints as its decision.
 //
-// The hook never waits when ember's UI isn't open, and stops waiting once
-// the prompt is answered in the terminal, so it never holds a session up.
+// The hook waits even while ember is closed, so a prompt that appeared
+// before you opened ember can still be answered there. It never holds a
+// session up: Claude Code shows the prompt in the terminal at the same
+// time, and the hook stops waiting once it is answered there.
 package ask
 
 import (
@@ -193,7 +195,8 @@ func Reply(stateDir, id string, a Answer) error {
 // uiPath is touched every second while ember's UI is open.
 func uiPath(stateDir string) string { return filepath.Join(stateDir, "ui.alive") }
 
-// Heartbeat tells waiting hooks that ember's UI is open.
+// Heartbeat tells waiting hooks that ember's UI is open, so they look for
+// answers more often.
 func Heartbeat(stateDir string) {
 	p := uiPath(stateDir)
 	now := time.Now()
@@ -202,9 +205,6 @@ func Heartbeat(stateDir string) {
 		_ = os.WriteFile(p, nil, 0o600)
 	}
 }
-
-// UIClosed removes the heartbeat, so hooks stop waiting at once.
-func UIClosed(stateDir string) { _ = os.Remove(uiPath(stateDir)) }
 
 // UIOpen reports whether ember's UI touched its heartbeat recently.
 func UIOpen(stateDir string) bool {

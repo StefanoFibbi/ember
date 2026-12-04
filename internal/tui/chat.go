@@ -786,8 +786,8 @@ func (m *Model) cantAnswer(s *monitor.Session) string {
 	switch {
 	case !ok:
 		return "Claude Code hasn't run ember's reply hook in this session, probably because the session started before the hook was added. Answer this prompt in its tab (ctrl+o), then restart the session (/exit, then claude --resume " + s.ID + ") so ember can answer the next ones."
-	case last.Outcome == "ember closed":
-		return "The prompt appeared while ember was closed, so ember's hook didn't wait for it. Answer it in its tab (ctrl+o)."
+	case last.Outcome == "ember closed" || last.Outcome == "ember closed while waiting":
+		return "An older ember stopped waiting for this prompt when ember was closed. Answer it in its tab (ctrl+o). From now on, prompts wait for you even while ember is closed."
 	}
 	return "ember's hook stopped waiting for it (" + last.Outcome + "). Answer it in its tab (ctrl+o)."
 }
