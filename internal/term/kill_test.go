@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"testing"
 )
 
@@ -31,17 +30,21 @@ func TestTerminateRefuses(t *testing.T) {
 	}
 }
 
+// TestHelperClaude is not a real test: TestTerminateEndsClaude runs the test
+// binary with it as a stand-in claude process, which blocks until signalled.
+func TestHelperClaude(t *testing.T) {
+	if os.Getenv("EMBER_FAKE_CLAUDE") != "1" {
+		t.Skip("helper process")
+	}
+	select {}
+}
+
 func TestTerminateEndsClaude(t *testing.T) {
-	sleep, err := exec.LookPath("sleep")
-	if err != nil {
-		t.Skip(err)
-	}
-	// A process whose command line says claude.
-	fake := filepath.Join(t.TempDir(), "claude")
-	if err := os.Symlink(sleep, fake); err != nil {
-		t.Skip(err)
-	}
-	cmd := exec.Command(fake, "60")
+	// A process whose command line says claude. It re-runs this test binary
+	// rather than a symlink named claude, since multicall coreutils (uutils)
+	// dispatch on argv[0] and wouldn't start under that name.
+	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperClaude$", "--", "claude")
+	cmd.Env = append(os.Environ(), "EMBER_FAKE_CLAUDE=1")
 	if err := cmd.Start(); err != nil {
 		t.Skip(err)
 	}
