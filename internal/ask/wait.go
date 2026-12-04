@@ -31,8 +31,11 @@ func Wait(stateDir string, in io.Reader, out io.Writer) {
 		return
 	}
 	if !UIOpen(stateDir) {
+		logHook(stateDir, r, "ember closed")
 		return
 	}
+	outcome := "gave up"
+	defer func() { logHook(stateDir, r, outcome) }()
 	r.ID, r.At, r.PID = newID(), time.Now().UTC(), os.Getpid()
 	if writeJSON(reqPath(stateDir, r.ID), r) != nil {
 		return
@@ -50,17 +53,24 @@ func Wait(stateDir string, in io.Reader, out io.Writer) {
 			var a Answer
 			if json.Unmarshal(b, &a) == nil {
 				_ = json.NewEncoder(out).Encode(a.Decision())
+				outcome = "answered in ember"
 			}
 			return
 		}
 		if time.Since(lastCheck) >= time.Second {
 			lastCheck = time.Now()
-			if !UIOpen(stateDir) || os.Getppid() == 1 {
+			if !UIOpen(stateDir) {
+				outcome = "ember closed while waiting"
+				return
+			}
+			if os.Getppid() == 1 {
+				outcome = "session gone"
 				return
 			}
 			if size := fileSize(watch); size != lastSize {
 				lastSize = size
 				if answeredElsewhere(watch, r.Tool) {
+					outcome = "answered in the terminal"
 					return
 				}
 			}

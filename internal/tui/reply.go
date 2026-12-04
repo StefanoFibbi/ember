@@ -6,6 +6,7 @@ import (
 
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 
 	"github.com/StefanoFibbi/ember/internal/ask"
 	"github.com/StefanoFibbi/ember/internal/events"
@@ -30,7 +31,9 @@ type reply struct {
 	answers map[string]string
 	multi   map[int]bool // options ticked on a multi-select question
 	typing  bool         // the text box is open
-	input   textinput.Model
+	// readonly explains why ember can only show this prompt, not answer it.
+	readonly string
+	input    textinput.Model
 }
 
 // replyOption is one choice on the page.
@@ -61,8 +64,15 @@ func (m *Model) openReply(s *monitor.Session) tea.Cmd {
 	} else {
 		switch s.State {
 		case monitor.NeedsApproval, monitor.NeedsAnswer:
-			m.flash = "ember can't answer this prompt: it was asked before ember's UI opened, or ember's hooks are off. Press o to answer it in its tab."
-			return nil
+			reason := m.cantAnswer(s)
+			n := len(s.Conv.Pending)
+			if n == 0 {
+				m.flash = reason
+				return nil
+			}
+			p := s.Conv.Pending[n-1]
+			r.req = &ask.Request{SessionID: s.ID, Tool: p.Name, Input: p.Input}
+			r.readonly = reason
 		case monitor.Working:
 			m.flash = "Claude is still working. You can reply once it's done."
 			return nil
@@ -70,12 +80,14 @@ func (m *Model) openReply(s *monitor.Session) tea.Cmd {
 			m.flash = "This session has ended. To continue it: claude --resume " + s.ID
 			return nil
 		}
-		if _, ok := term.Load(events.Dir(), s.ID); !ok {
-			m.flash = "ember doesn't know this session's tab yet. It learns it the next time the session does something."
-			return nil
+		if r.req == nil {
+			if _, ok := term.Load(events.Dir(), s.ID); !ok {
+				m.flash = "ember doesn't know this session's tab yet. It learns it the next time the session does something."
+				return nil
+			}
+			r.typing = true
+			r.input.Placeholder = "Your next prompt for Claude"
 		}
-		r.typing = true
-		r.input.Placeholder = "Your next prompt for Claude"
 	}
 	m.reply = r
 	m.view = replyView
@@ -345,6 +357,10 @@ func (m Model) replyKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 func (m *Model) pickOption(opts []replyOption) tea.Cmd {
 	r := m.reply
+	if r.readonly != "" {
+		m.flash = r.readonly
+		return nil
+	}
 	if r.sel >= len(opts) {
 		return nil
 	}
@@ -429,6 +445,9 @@ func (m *Model) refreshReply(top bool) {
 		}
 		b.WriteString(indentBlock(detail, w, 40) + "\n\n")
 	}
+	if r.readonly != "" {
+		b.WriteString(warnSt.Render(wrapPlain("ember can't answer this one. "+r.readonly, w)) + "\n\n")
+	}
 	for i, o := range m.replyOptions() {
 		mark := "  "
 		if req.Kind() == ask.Question && r.multi[i] {
@@ -475,6 +494,14 @@ func (m *Model) checkReply() {
 	if r == nil || r.req == nil {
 		return
 	}
+	if r.readonly != "" {
+		// Shown from the transcript: close once the session moves on.
+		if s := m.sessionByID(r.session); s == nil || (s.State != monitor.NeedsAnswer && s.State != monitor.NeedsApproval) {
+			m.closeReply()
+			m.flash = "That prompt was answered in the terminal."
+		}
+		return
+	}
 	for _, a := range m.asks[r.session] {
 		if a.ID == r.req.ID {
 			return
@@ -482,4 +509,24 @@ func (m *Model) checkReply() {
 	}
 	m.closeReply()
 	m.flash = "That prompt was answered in the terminal."
+}
+
+// cantAnswer explains why ember has no waiting hook for s's prompt.
+func (m *Model) cantAnswer(s *monitor.Session) string {
+	if m.act.HooksInstalled != nil && !m.act.HooksInstalled() {
+		return "Its hooks are off or out of date: press esc, then s, and turn Live status off and on."
+	}
+	last, ok := ask.LastRun(events.Dir(), s.ID)
+	switch {
+	case !ok:
+		return "Claude Code hasn't run ember's reply hook in this session, probably because the session started before the hook was added. Answer this prompt in its tab (o), then restart the session (/exit, then claude --resume " + s.ID + ") so ember can answer the next ones."
+	case last.Outcome == "ember closed":
+		return "The prompt appeared while ember was closed, so ember's hook didn't wait for it. Answer it in its tab (o)."
+	}
+	return "ember's hook stopped waiting for it (" + last.Outcome + "). Answer it in its tab (o)."
+}
+
+// wrapPlain wraps text to the width, without the indent wrap adds.
+func wrapPlain(s string, width int) string {
+	return lipgloss.NewStyle().Width(max(20, width-2)).Render(s)
 }

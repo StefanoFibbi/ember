@@ -172,3 +172,28 @@ func TestReplyTextBoxTakesShortcutKeys(t *testing.T) {
 		t.Errorf("view %v, text %q", m.view, m.reply.input.Value())
 	}
 }
+
+func TestReplyShowsAPromptItCantAnswer(t *testing.T) {
+	t.Setenv("EMBER_HOME", t.TempDir())
+	s := &monitor.Session{ID: "s1", Title: "Release", State: monitor.NeedsAnswer, Conv: &transcript.Conversation{
+		Pending: []transcript.ToolCall{{Name: "AskUserQuestion", Input: map[string]any{"questions": []any{
+			map[string]any{"question": "Which version?", "options": []any{map[string]any{"label": "0.2.0-beta.9"}}}}}}}}}
+	m := New(nil, Actions{})
+	m.cfg = warm.DefaultConfig()
+	out, _ := m.Update(tea.WindowSizeMsg{Width: 110, Height: 45})
+	m = out.(Model)
+	out, _ = m.Update(scanMsg{sessions: []*monitor.Session{s}, warm: map[string]warm.Entry{}})
+	m = out.(Model)
+	m, _ = pressAll(m, "r")
+	if m.view != replyView || !strings.Contains(m.vp.View(), "version?") || !strings.Contains(m.vp.View(), "started before the hook") {
+		t.Fatalf("view %v flash %q:\n%s", m.view, m.flash, m.vp.View())
+	}
+	m, cmd := pressAll(m, "1")
+	if cmd != nil || m.view != replyView || !strings.Contains(m.flash, "claude --resume s1") {
+		t.Errorf("picking should explain, not send: flash %q", m.flash)
+	}
+	out, _ = m.Update(scanMsg{sessions: []*monitor.Session{s}, warm: map[string]warm.Entry{}})
+	if out.(Model).view != replyView {
+		t.Error("closed while the prompt is still open")
+	}
+}
