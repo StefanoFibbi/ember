@@ -160,3 +160,15 @@ func TestReplyShot(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestReplyTextBoxTakesShortcutKeys(t *testing.T) {
+	m, _ := waiting(t, "Bash", map[string]any{"command": "ls"}, nil)
+	m, _ = pressAll(m, "r", "2") // No: opens the text box
+	for _, r := range "why? quit r o c" {
+		out, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+		m = out.(Model)
+	}
+	if m.view != replyView || m.reply.input.Value() != "why? quit r o c" {
+		t.Errorf("view %v, text %q", m.view, m.reply.input.Value())
+	}
+}

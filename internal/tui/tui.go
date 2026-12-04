@@ -227,6 +227,11 @@ func (m Model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
+	// The reply page takes every key first: its text box must be able to
+	// type "?", "q" and the other shortcut letters.
+	if m.view == replyView && m.reply != nil {
+		return m.replyKey(k)
+	}
 	if k.String() == "?" && m.picking == "" {
 		m.helpFrom = m.view
 		if m.view == settingsView {
@@ -239,9 +244,6 @@ func (m Model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	if m.view == settingsView {
 		return m.settingsKey(k)
-	}
-	if m.view == replyView && m.reply != nil {
-		return m.replyKey(k)
 	}
 	if m.picking != "" {
 		return m.pickKey(k)
