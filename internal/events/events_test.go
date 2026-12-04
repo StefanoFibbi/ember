@@ -73,3 +73,18 @@ func TestRecordSkipsTheEmberCommand(t *testing.T) {
 		t.Errorf("a real prompt wasn't recorded: %+v", got["a"])
 	}
 }
+
+func TestAppend(t *testing.T) {
+	t.Setenv("EMBER_HOME", t.TempDir())
+	if err := Append(Event{HookEventName: "SessionEnd", SessionID: "s1", Reason: "ember"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Latest(time.Now().Add(-time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev, ok := got["s1"]
+	if !ok || ev.HookEventName != "SessionEnd" || ev.Reason != "ember" || ev.At.IsZero() {
+		t.Fatalf("got %+v", got)
+	}
+}

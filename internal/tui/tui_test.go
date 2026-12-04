@@ -8,7 +8,9 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
+	"github.com/StefanoFibbi/ember/internal/events"
 	"github.com/StefanoFibbi/ember/internal/monitor"
+	"github.com/StefanoFibbi/ember/internal/term"
 	"github.com/StefanoFibbi/ember/internal/transcript"
 	"github.com/StefanoFibbi/ember/internal/warm"
 )
@@ -337,5 +339,110 @@ func TestWarmMark(t *testing.T) {
 	m.warmer = false
 	if got := marked(); len(got) != 0 {
 		t.Fatalf("marked with the warmer off: %q", got)
+	}
+}
+
+func TestEndedSessionsHidden(t *testing.T) {
+	t.Setenv("EMBER_HOME", t.TempDir())
+	now := time.Now()
+	sess := func(id string, active time.Duration, st monitor.State) *monitor.Session {
+		return &monitor.Session{ID: id, Title: id, State: st, Conv: &transcript.Conversation{LastActive: now.Add(-active)}}
+	}
+	m := New(nil, Actions{})
+	m.cfg = warm.DefaultConfig()
+	m.warmList = map[string]warm.Entry{"warm-ended": {SessionID: "warm-ended", Until: now.Add(time.Hour)}}
+	m.all = []*monitor.Session{
+		sess("live", time.Minute, monitor.Idle),
+		sess("ended", time.Minute, monitor.Ended),
+		sess("warm-ended", time.Minute, monitor.Ended),
+		sess("old", 4*24*time.Hour, monitor.Idle),
+	}
+	ids := func() string {
+		var out []string
+		for _, s := range m.sessions {
+			out = append(out, s.ID)
+		}
+		return strings.Join(out, ",")
+	}
+	// Ended sessions show by default.
+	m.filter(now)
+	if got := ids(); got != "live,ended,warm-ended" || m.hidden != 1 {
+		t.Fatalf("default: listed %q, hidden %d", got, m.hidden)
+	}
+	m.cfg.HideEnded = true
+	m.filter(now)
+	if got := ids(); got != "live,warm-ended" || m.hiddenEnded != 1 || m.hiddenOld != 1 {
+		t.Fatalf("hide ended: listed %q, old %d, ended %d", got, m.hiddenOld, m.hiddenEnded)
+	}
+	if !strings.Contains(m.listView(), "2 sessions hidden (1 idle for over 3 days, 1 ended)") {
+		t.Error("list doesn't explain what is hidden")
+	}
+	out, _ := m.Update(key("a"))
+	m = out.(Model)
+	if got := ids(); got != "live,ended,warm-ended,old" {
+		t.Fatalf("after a: listed %q", got)
+	}
+}
+
+func TestEndSession(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("EMBER_HOME", dir)
+	var ended []term.Info
+	terminate = func(in term.Info) error { ended = append(ended, in); return nil }
+	defer func() { terminate = term.Terminate }()
+
+	now := time.Now()
+	m := New(nil, Actions{})
+	m.cfg = warm.DefaultConfig()
+	m.all = []*monitor.Session{
+		{ID: "busy", Title: "busy", State: monitor.Working, Conv: &transcript.Conversation{LastActive: now}},
+		{ID: "asks", Title: "asks", State: monitor.NeedsApproval, Conv: &transcript.Conversation{LastActive: now}},
+		{ID: "idle", Title: "idle", State: monitor.Idle, Conv: &transcript.Conversation{LastActive: now}},
+	}
+	m.filter(now)
+	press := func(k string) tea.Cmd {
+		out, cmd := m.Update(key(k))
+		m = out.(Model)
+		return cmd
+	}
+
+	// Busy sessions are refused.
+	for i := range 2 {
+		m.cursor = i
+		press("x")
+		if m.confirmEnd != "" || m.flash == "" {
+			t.Fatalf("%s: confirm %q, flash %q", m.sessions[i].ID, m.confirmEnd, m.flash)
+		}
+	}
+	// An idle session ember doesn't know the process of is refused too.
+	m.cursor = 2
+	press("x")
+	if m.confirmEnd != "" || !strings.Contains(m.flash, "doesn't know") {
+		t.Fatalf("unknown process: confirm %q, flash %q", m.confirmEnd, m.flash)
+	}
+
+	if err := term.Save(dir, "idle", term.Info{PID: 4242}); err != nil {
+		t.Fatal(err)
+	}
+	press("x")
+	if m.confirmEnd != "idle" || !strings.Contains(m.listView(), "End idle?") {
+		t.Fatalf("confirm %q", m.confirmEnd)
+	}
+	// Any key but y cancels.
+	if cmd := press("n"); cmd != nil || m.confirmEnd != "" {
+		t.Fatal("n didn't cancel")
+	}
+	press("x")
+	cmd := press("y")
+	if cmd == nil {
+		t.Fatal("y did nothing")
+	}
+	msg := cmd().(jumpMsg)
+	if len(ended) != 1 || ended[0].PID != 4242 || !strings.Contains(msg.text, "Ended idle") {
+		t.Fatalf("ended %v, msg %q", ended, msg.text)
+	}
+	evs, _ := events.Latest(now.Add(-time.Minute))
+	if ev := evs["idle"]; ev.HookEventName != "SessionEnd" {
+		t.Fatalf("no SessionEnd recorded: %+v", evs)
 	}
 }

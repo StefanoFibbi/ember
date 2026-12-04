@@ -94,12 +94,25 @@ func RecordEvent(r io.Reader) (Event, error) {
 		return Event{}, nil
 	}
 	ev.At = time.Now().UTC()
-	line, err := json.Marshal(ev)
-	if err != nil {
+	if err := Append(ev); err != nil {
 		return Event{}, err
 	}
+	return ev, nil
+}
+
+// Append adds ev to the log as it is, stamping it with the current time if
+// it has none. ember uses it to record what it did itself, like ending a
+// session.
+func Append(ev Event) error {
+	if ev.At.IsZero() {
+		ev.At = time.Now().UTC()
+	}
+	line, err := json.Marshal(ev)
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(Dir(), 0o700); err != nil {
-		return Event{}, err
+		return err
 	}
 	// Keep the log small: rotate once it passes maxLogSize.
 	if fi, err := os.Stat(LogPath()); err == nil && fi.Size() > maxLogSize {
@@ -107,11 +120,11 @@ func RecordEvent(r io.Reader) (Event, error) {
 	}
 	f, err := os.OpenFile(LogPath(), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
-		return Event{}, err
+		return err
 	}
 	defer f.Close()
 	_, err = f.Write(append(line, '\n'))
-	return ev, err
+	return err
 }
 
 // SlashCommand is what you type in Claude Code to talk to ember.

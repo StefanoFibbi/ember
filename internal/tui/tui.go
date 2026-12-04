@@ -63,20 +63,24 @@ type Model struct {
 	cfg         warm.Config
 	sessions    []*monitor.Session // the sessions listed
 	all         []*monitor.Session // every session scanned, hidden ones included
-	hidden      int                // sessions left out of the list as too old
+	hidden      int                // sessions left out of the list: hiddenOld + hiddenEnded
+	hiddenOld   int                // hidden as idle for too long
+	hiddenEnded int                // hidden as ended
 	showOld     bool               // a: list hidden sessions too
-	err         error
-	cursor      int
-	view        view
-	open        string // session id shown in detail views
-	agentIdx    int
-	vp          viewport.Model
-	conv        *conv                    // the conversation page, once opened
-	reply       *reply                   // the chat page's prompt and text box, while open
-	asks        map[string][]ask.Request // prompts ember can answer, by session
-	width       int
-	height      int
-	lastScan    time.Time
+	// confirmEnd is the session id while asking whether to end it (x).
+	confirmEnd string
+	err        error
+	cursor     int
+	view       view
+	open       string // session id shown in detail views
+	agentIdx   int
+	vp         viewport.Model
+	conv       *conv                    // the conversation page, once opened
+	reply      *reply                   // the chat page's prompt and text box, while open
+	asks       map[string][]ask.Request // prompts ember can answer, by session
+	width      int
+	height     int
+	lastScan   time.Time
 }
 
 // New returns the initial model.
@@ -232,6 +236,9 @@ func (m Model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.picking != "" {
 		return m.pickKey(k)
 	}
+	if m.confirmEnd != "" {
+		return m.endKey(k)
+	}
 	// The chat page takes every key first: its text box must be able to
 	// type "?", "q" and the other shortcut letters.
 	if m.view == convView && m.reply != nil {
@@ -308,12 +315,14 @@ func (m Model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.showOld = !m.showOld
 			m.filter(time.Now())
 			if m.showOld {
-				m.flash = "Showing sessions idle for longer than " + hideLabel(time.Duration(m.cfg.HideAfter)) + ". Press a to hide them again."
+				m.flash = "Showing hidden sessions (" + m.hiddenWhat() + "). Press a to hide them again."
 			} else {
 				m.flash = ""
 			}
 		case "enter", "right", "l", "c", "r":
 			return m, m.openChat(m.current())
+		case "x":
+			m.askEnd(m.current())
 		case "d":
 			if s := m.current(); s != nil {
 				m.open, m.view, m.agentIdx, m.reply = s.ID, sessionView, 0, nil
@@ -342,6 +351,8 @@ func (m Model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 		case "c", "r":
 			return m, m.openChat(m.session())
+		case "x":
+			m.askEnd(m.session())
 		case "enter", "right", "l":
 			if s := m.session(); s != nil && len(s.Subagents) > 0 {
 				m.view = agentView
@@ -467,17 +478,31 @@ func (m *Model) session() *monitor.Session {
 	return nil
 }
 
-// tooOld reports whether s is hidden from the list: its last activity is
-// older than hide_after, it isn't being kept warm and it isn't waiting on you.
-func (m *Model) tooOld(s *monitor.Session, now time.Time) bool {
+// Why a session is left out of the list.
+const (
+	shown = iota
+	hiddenOld
+	hiddenEnded
+)
+
+// hiddenWhy says whether s is left out of the list, and why: it ended and
+// show-ended is off, or its last activity is older than hide_after and it
+// isn't waiting on you. Sessions being kept warm always show.
+func (m *Model) hiddenWhy(s *monitor.Session, now time.Time) int {
+	if e, ok := m.warmList[s.ID]; ok && e.Active() {
+		return shown
+	}
+	if m.cfg.HideEnded && s.State == monitor.Ended {
+		return hiddenEnded
+	}
 	limit := time.Duration(m.cfg.HideAfter)
 	if limit <= 0 || now.Sub(s.LastActive()) <= limit {
-		return false
+		return shown
 	}
-	if e, ok := m.warmList[s.ID]; ok && e.Active() {
-		return false
+	if s.State.NeedsYou() || s.State == monitor.Working {
+		return shown
 	}
-	return !s.State.NeedsYou() && s.State != monitor.Working
+	return hiddenOld
 }
 
 // filter fills the list from every scanned session, leaving out old ones
@@ -487,16 +512,22 @@ func (m *Model) filter(now time.Time) {
 	if s := m.current(); s != nil {
 		cur = s.ID
 	}
-	m.sessions, m.hidden = m.sessions[:0:0], 0
+	m.sessions, m.hiddenOld, m.hiddenEnded = m.sessions[:0:0], 0, 0
 	for _, s := range m.all {
-		if m.tooOld(s, now) {
-			m.hidden++
-			if !m.showOld {
-				continue
-			}
+		switch m.hiddenWhy(s, now) {
+		case hiddenOld:
+			m.hiddenOld++
+		case hiddenEnded:
+			m.hiddenEnded++
+		default:
+			m.sessions = append(m.sessions, s)
+			continue
 		}
-		m.sessions = append(m.sessions, s)
+		if m.showOld {
+			m.sessions = append(m.sessions, s)
+		}
 	}
+	m.hidden = m.hiddenOld + m.hiddenEnded
 	for i, s := range m.sessions {
 		if s.ID == cur {
 			m.cursor = i
@@ -505,6 +536,19 @@ func (m *Model) filter(now time.Time) {
 	if m.cursor >= len(m.sessions) {
 		m.cursor = max(0, len(m.sessions)-1)
 	}
+}
+
+// hiddenWhat describes the hidden sessions, like "idle for over 3 days",
+// "ended" or "2 idle for over 3 days, 1 ended".
+func (m *Model) hiddenWhat() string {
+	old := "idle for over " + hideLabel(time.Duration(m.cfg.HideAfter))
+	switch {
+	case m.hiddenEnded == 0:
+		return old
+	case m.hiddenOld == 0:
+		return "ended"
+	}
+	return fmt.Sprintf("%d %s, %d ended", m.hiddenOld, old, m.hiddenEnded)
 }
 
 // hideLabel describes hide_after for messages, like "3 days".
@@ -586,6 +630,8 @@ func (m Model) View() string {
 		foot := ""
 		if m.picking != "" {
 			foot = m.pickerLine()
+		} else if m.confirmEnd != "" {
+			foot = heading.Render(clip(m.confirmLine(), max(10, m.width-2)))
 		} else if m.flash != "" {
 			foot = heading.Render(clip(m.flash, max(10, m.width-2)))
 		}
@@ -601,6 +647,8 @@ func (m Model) listView() string {
 		b.WriteString(heading.Render(clip(m.notice, max(20, m.width-1))) + "\n")
 	}
 	switch {
+	case m.confirmEnd != "":
+		b.WriteString(heading.Render(clip(m.confirmLine(), max(20, m.width-1))) + "\n")
 	case m.confirmUpdate:
 		b.WriteString(heading.Render(clip(fmt.Sprintf("Update ember to %s now? ember closes, updates and opens again; warming carries on. y: update, any other key: cancel", m.update.Latest), max(20, m.width-1))) + "\n")
 	case m.update.Note != "":
@@ -679,7 +727,7 @@ func (m Model) listView() string {
 		b.WriteString(dim.Render("  No recent Claude Code sessions.") + "\n")
 	}
 	if m.hidden > 0 && !m.showOld {
-		b.WriteString(dim.Render(fmt.Sprintf("  %d session%s hidden (idle for over %s). Press a to show.", m.hidden, plural(m.hidden), hideLabel(time.Duration(m.cfg.HideAfter)))) + "\n")
+		b.WriteString(dim.Render(fmt.Sprintf("  %d session%s hidden (%s). Press a to show.", m.hidden, plural(m.hidden), m.hiddenWhat())) + "\n")
 	}
 	if s := m.current(); s != nil && s.Detail != "" {
 		b.WriteString("\n" + stateStyle(s.State).Render(clip(s.Detail, w-2)) + "\n")

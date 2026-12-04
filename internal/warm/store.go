@@ -48,6 +48,9 @@ type Config struct {
 	// older than this. 0 shows every session ember scans. Sessions being
 	// kept warm or waiting on you are never hidden.
 	HideAfter Duration `json:"hide_after"`
+	// HideEnded hides sessions whose Claude Code process exited. Sessions
+	// being kept warm are never hidden.
+	HideEnded bool `json:"hide_ended,omitempty"`
 	// NoUpdateCheck stops ember from asking GitHub for a newer release
 	// when it starts.
 	NoUpdateCheck bool `json:"no_update_check,omitempty"`
