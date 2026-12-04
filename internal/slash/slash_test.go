@@ -76,6 +76,14 @@ func TestRunWarmsForTheGivenTime(t *testing.T) {
 		t.Errorf("1 H 30M gave %s", e.Until.Sub(now))
 	}
 
+	Run("s1", path, "3", now)
+	if e, _ := entry(t, "s1"); e.Until.Sub(now).Round(time.Minute) != 3*time.Hour {
+		t.Errorf("3 gave %s, want 3h", e.Until.Sub(now))
+	}
+	Run("s1", path, "1.5", now)
+	if e, _ := entry(t, "s1"); e.Until.Sub(now).Round(time.Minute) != 90*time.Minute {
+		t.Errorf("1.5 gave %s, want 1h30m", e.Until.Sub(now))
+	}
 	if msg := Run("s1", path, "status", now); !strings.Contains(msg, "warm until") {
 		t.Errorf("status = %q", msg)
 	}

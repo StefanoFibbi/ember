@@ -308,7 +308,7 @@ You don't have to switch to ember. In any Claude Code session, type:
 
 | Command | What it does |
 | --- | --- |
-| `/ember 1h` | Keep this session's cache warm for an hour. Any length works: `30m`, `2h`, `1h30m`, `1d` |
+| `/ember 1h` | Keep this session's cache warm for an hour. Any length works: `30m`, `2h`, `1h30m`, `1d`, and a bare number is hours (`/ember 3`) |
 | `/ember` | The same, for your **max warm** time (4h by default) |
 | `/ember off` | Stop keeping it warm |
 | `/ember status` | Whether ember keeps it warm, until when, and what the pings cost so far |

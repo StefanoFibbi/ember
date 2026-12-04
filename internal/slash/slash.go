@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -23,7 +24,7 @@ import (
 )
 
 // Usage is shown for /ember help and for arguments ember can't read.
-const Usage = "/ember 1h keeps this session's cache warm for an hour (30m, 2h, 1d also work; /ember alone uses max_warm). /ember off stops. /ember status shows what ember is doing."
+const Usage = "/ember 1h keeps this session's cache warm for an hour (30m, 2h, 1d also work, and a bare number counts as hours; /ember alone uses max_warm). /ember off stops. /ember status shows what ember is doing."
 
 // Hook reads a UserPromptSubmit payload. For the /ember command it does
 // what was asked and tells Claude Code to block the prompt, showing the
@@ -88,6 +89,9 @@ func Run(sessionID, transcriptPath, args string, now time.Time) string {
 	cfg, _ := warm.LoadConfig()
 	d := time.Duration(cfg.MaxWarm)
 	if arg != "" {
+		if n, err := strconv.ParseFloat(arg, 64); err == nil {
+			arg = strconv.FormatFloat(n, 'f', -1, 64) + "h" // a bare number means hours
+		}
 		v, err := warm.ParseDuration(arg)
 		if err != nil || v <= 0 {
 			return fmt.Sprintf("ember didn't understand %q. %s", args, Usage)
